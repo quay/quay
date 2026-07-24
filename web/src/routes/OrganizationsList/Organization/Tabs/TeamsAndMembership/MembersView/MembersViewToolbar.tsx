@@ -12,8 +12,11 @@ import {SearchInput} from 'src/components/toolbar/SearchInput';
 import {SearchState} from 'src/components/toolbar/SearchTypes';
 import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import {IMembers} from 'src/resources/MembersResource';
+import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
 
 export default function MembersViewToolbar(props: MembersViewToolbarProps) {
+  const {isReadOnlySuperUser} = useSuperuserPermissions();
+
   const handleSearchChange = (searchState) => {
     props.setSearch(searchState);
     props.setPage(1);
@@ -43,6 +46,7 @@ export default function MembersViewToolbar(props: MembersViewToolbarProps) {
             />
           </FlexItem>
         </Flex>
+        {!isReadOnlySuperUser && (
         <ToolbarItem>
           <Button
             onClick={() => props.handleModalToggle()}
@@ -51,6 +55,7 @@ export default function MembersViewToolbar(props: MembersViewToolbarProps) {
             Create new team
           </Button>
         </ToolbarItem>
+        )}
         <ToolbarPagination
           itemsList={props.allItems}
           perPage={props.perPage}
