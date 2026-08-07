@@ -2,6 +2,17 @@ import {render, screen, waitFor} from 'src/test-utils';
 import ImmutabilityPolicies from './ImmutabilityPolicies';
 import {fetchProxyCacheConfig} from 'src/resources/ProxyCacheResource';
 
+import type {ImmutabilityPolicy} from 'src/resources/ImmutabilityPolicyResource';
+
+const mockPolicies = vi.hoisted(() => ({current: [] as ImmutabilityPolicy[]}));
+const mockUseSuperuserPermissions = vi.hoisted(() =>
+  vi.fn(() => ({isReadOnlySuperUser: false})),
+);
+
+vi.mock('src/hooks/UseSuperuserPermissions', () => ({
+  useSuperuserPermissions: mockUseSuperuserPermissions,
+}));
+
 const mockUseQuayConfig = vi.hoisted(() => vi.fn());
 
 vi.mock('src/hooks/UseQuayConfig', () => ({
@@ -28,13 +39,18 @@ vi.mock('src/hooks/UseNamespaceImmutabilityPolicies', () => ({
     error: null,
     isSuccess: true,
     isLoading: false,
-    nsPolicies: [],
+    nsPolicies: mockPolicies.current,
     dataUpdatedAt: 0,
   }),
   useCreateNamespaceImmutabilityPolicy: () => ({createPolicy: vi.fn()}),
   useUpdateNamespaceImmutabilityPolicy: () => ({updatePolicy: vi.fn()}),
   useDeleteNamespaceImmutabilityPolicy: () => ({deletePolicy: vi.fn()}),
 }));
+
+beforeEach(() => {
+  mockPolicies.current = [];
+  mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+});
 
 function setProxyCacheFeature(enabled: boolean) {
   mockUseQuayConfig.mockReturnValue({features: {PROXY_CACHE: enabled}});
@@ -87,4 +103,40 @@ describe('ImmutabilityPolicies proxy cache guard', () => {
       expect(screen.getByTestId('add-immutability-policy-btn')).toBeDisabled(),
     );
   });
+});
+
+describe('ImmutabilityPolicies readonly superuser guards', () => {
+  beforeEach(() => {
+    setProxyCacheFeature(false);
+  });
+
+  it('shows Add Policy to a writable user in the empty state', () => {
+    render(<ImmutabilityPolicies organizationName="myorg" />);
+    expect(screen.getByText('Add Policy')).toBeInTheDocument();
+  });
+
+  it('hides Add Policy from a readonly superuser in the empty state', () => {
+    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    render(<ImmutabilityPolicies organizationName="myorg" />);
+    expect(screen.queryByText('Add Policy')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])(
+    'guards write actions with an existing policy when readonly is %s',
+    async (isReadOnlySuperUser) => {
+      mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser});
+      mockPolicies.current = [
+        {uuid: '1', tagPattern: 'latest', tagPatternMatches: true},
+      ];
+      render(<ImmutabilityPolicies organizationName="myorg" />);
+      await screen.findByText('latest');
+      for (const name of ['Add Policy', 'Edit policy', 'Delete policy']) {
+        if (isReadOnlySuperUser) {
+          expect(screen.queryByRole('button', {name})).not.toBeInTheDocument();
+        } else {
+          expect(screen.getByRole('button', {name})).toBeInTheDocument();
+        }
+      }
+    },
+  );
 });
