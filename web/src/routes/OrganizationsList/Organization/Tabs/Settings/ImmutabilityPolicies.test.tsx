@@ -1,7 +1,6 @@
 import {render, screen, waitFor} from 'src/test-utils';
 import ImmutabilityPolicies from './ImmutabilityPolicies';
 import {fetchProxyCacheConfig} from 'src/resources/ProxyCacheResource';
-
 import type {ImmutabilityPolicy} from 'src/resources/ImmutabilityPolicyResource';
 
 const mockPolicies = vi.hoisted(() => ({current: [] as ImmutabilityPolicy[]}));
@@ -111,13 +110,13 @@ describe('ImmutabilityPolicies readonly superuser guards', () => {
   });
 
   it('shows Add Policy to a writable user in the empty state', () => {
-    render(<ImmutabilityPolicies organizationName="myorg" />);
+    render(<ImmutabilityPolicies org="myorg" />);
     expect(screen.getByText('Add Policy')).toBeInTheDocument();
   });
 
   it('hides Add Policy from a readonly superuser in the empty state', () => {
     mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
-    render(<ImmutabilityPolicies organizationName="myorg" />);
+    render(<ImmutabilityPolicies org="myorg" />);
     expect(screen.queryByText('Add Policy')).not.toBeInTheDocument();
   });
 
@@ -128,7 +127,7 @@ describe('ImmutabilityPolicies readonly superuser guards', () => {
       mockPolicies.current = [
         {uuid: '1', tagPattern: 'latest', tagPatternMatches: true},
       ];
-      render(<ImmutabilityPolicies organizationName="myorg" />);
+      render(<ImmutabilityPolicies org="myorg" />);
       await screen.findByText('latest');
       for (const name of ['Add Policy', 'Edit policy', 'Delete policy']) {
         if (isReadOnlySuperUser) {
