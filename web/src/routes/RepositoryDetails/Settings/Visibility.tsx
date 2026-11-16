@@ -7,11 +7,13 @@ import {
 import Conditional from 'src/components/empty/Conditional';
 import {useQuayConfig} from 'src/hooks/UseQuayConfig';
 import {useRepositoryVisibility} from 'src/hooks/UseRepositoryVisibility';
+import {AlertVariant, useUI} from 'src/contexts/UIContext';
 import {useUpgradePlan} from 'src/hooks/UseUpgradePlan';
 import {RepositoryDetails} from 'src/resources/RepositoryResource';
 
 export default function Visibility(props: VisibilityProps) {
   const config = useQuayConfig();
+  const {addAlert} = useUI();
   const {
     setVisibility,
     loading: loadingSetVisibility,
@@ -43,7 +45,20 @@ export default function Visibility(props: VisibilityProps) {
         </div>
         <Button
           data-testid="visibility-make-public-btn"
-          onClick={() => setVisibility('public')}
+          onClick={() =>
+            setVisibility('public', {
+              onSuccess: () =>
+                addAlert({
+                  variant: AlertVariant.Success,
+                  title: 'Repository visibility changed to public',
+                }),
+              onError: () =>
+                addAlert({
+                  variant: AlertVariant.Failure,
+                  title: 'Failed to change repository visibility',
+                }),
+            })
+          }
         >
           Make public
         </Button>
@@ -108,7 +123,20 @@ export default function Visibility(props: VisibilityProps) {
           {publicRepoDescription}
           <Button
             data-testid="visibility-make-private-btn"
-            onClick={() => setVisibility('private')}
+            onClick={() =>
+              setVisibility('private', {
+                onSuccess: () =>
+                  addAlert({
+                    variant: AlertVariant.Success,
+                    title: 'Repository visibility changed to private',
+                  }),
+                onError: () =>
+                  addAlert({
+                    variant: AlertVariant.Failure,
+                    title: 'Failed to change repository visibility',
+                  }),
+              })
+            }
           >
             Make private
           </Button>
