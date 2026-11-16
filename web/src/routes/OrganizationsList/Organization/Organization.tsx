@@ -164,7 +164,7 @@ export default function Organization() {
       component: (
         <RobotAccountsList
           organizationName={organizationName}
-          isUser={isUserOrganization}
+          isUser={isViewingOwnUserAccount}
         />
       ),
       visible: fetchTabVisibility('Robot accounts'),
