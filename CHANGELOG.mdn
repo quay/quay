@@ -1,10 +1,49 @@
 ## Red Hat Quay Release Notes
 
-[Red Hat Customer Portal](https://access.redhat.com/documentation/en-us/red_hat_quay/3.17/html/red_hat_quay_release_notes/index)
+[Red Hat Customer Portal](https://access.redhat.com/documentation/en-us/red_hat_quay/3.7/html/red_hat_quay_release_notes/index)
 
+
+<a name="v3.17.8"></a>
+## [v3.17.8] - 2026-11-27
+### [Redhat-3.17] NO-ISSUE: Chore(Ci)
+- [08c49104d](https://github.com/quay/quay/commit/08c49104db376abf71ee7c105c3a646132f04909): validate rpm lockfile with hermeto fetch and offline install ([#8180](https://github.com/quay/quay/issues/8180))
+### [Redhat-3.17] NO-ISSUE: Feat(Tracing)
+- [e6e0468e0](https://github.com/quay/quay/commit/e6e0468e0f2c617d6e3cd75c6df7655cdd1e450e): span GlobalLock acquire ([#8147](https://github.com/quay/quay/issues/8147))
+### [Redhat-3.17] NO-ISSUE: Fix(CI)
+- [efb3365e7](https://github.com/quay/quay/commit/efb3365e7a8c532ffe0747b16d15bd8a40940a80): Make sure CI doesn't fail if only tracebacks are logged ([#8160](https://github.com/quay/quay/issues/8160))
+### [Redhat-3.17] NO-ISSUE: Test(Playwright)
+- [c031f811c](https://github.com/quay/quay/commit/c031f811c279f8c854575902e7830ec158246b48): scope token revoke assertion to table row ([#8163](https://github.com/quay/quay/issues/8163))
+### [Redhat-3.17] NO-ISSUE: Test(Registry)
+- [d460fe00e](https://github.com/quay/quay/commit/d460fe00ed0442e99bc64c547071fdedcbd4870a): import registry app in endpoint security tests ([#8084](https://github.com/quay/quay/issues/8084))
+### [Redhat-3.17] PROJQUAY-14009: Fix(Cve): CVE-2026-114613
+- [cad96038d](https://github.com/quay/quay/commit/cad96038d93587b5e84e50af954f286355a997dd): Bump msgpack to 1.2.3 ([#7958](https://github.com/quay/quay/issues/7958))
+### [Redhat-3.17] PROJQUAY-14028: Fix(Cve): CVE-2026-114616
+- [14dfe0d11](https://github.com/quay/quay/commit/14dfe0d113b5a1c04b0547f91a7dfcc736bbdf81): Bump Authlib to 1.9.1 ([#7972](https://github.com/quay/quay/issues/7972))
+### [Redhat-3.17] PROJQUAY-14181: Fix(Cve): CVE-2026-119194
+- [b72066b3b](https://github.com/quay/quay/commit/b72066b3ba408b8bf50c69c3a737bdfff6caccc3): Bump pyasn1 to 0.6.5 ([#7982](https://github.com/quay/quay/issues/7982))
+### [Redhat-3.17] PROJQUAY-14238: Chore(Deps)
+- [141c25a10](https://github.com/quay/quay/commit/141c25a103f2e976826f205548d3fd7ebe6081d7): update Python dependency pins ([#8044](https://github.com/quay/quay/issues/8044))
+### [Redhat-3.17] PROJQUAY-14308: Fix(Cve)
+- [12f3db38b](https://github.com/quay/quay/commit/12f3db38be0fec4f6a28e711a3b21bfe85472bfd): bump azure-core to 1.38.0 ([#8090](https://github.com/quay/quay/issues/8090))
+### [Redhat-3.17] PROJQUAY-14328: Fix(Buildtrigger)
+- [ac510e4a9](https://github.com/quay/quay/commit/ac510e4a907706ef74e0b3eca9d14383b6eaf945): generate RSA 4096 SSH deploy keys ([#7991](https://github.com/quay/quay/issues/7991))
+### [Redhat-3.17] PROJQUAY-14329: Fix(Ui)
+- [707eaac0a](https://github.com/quay/quay/commit/707eaac0a4cde55d0c7a9225eb9e5b7e07d65a1e): show 5+ on the notification badge when more exist ([#7994](https://github.com/quay/quay/issues/7994))
+### [Redhat-3.17] PROJQUAY-14416: Fix(Storage)
+- [c7d6d44ff](https://github.com/quay/quay/commit/c7d6d44ff935230925c8dcab8e147cad6fc9762f): disable default boto checksums for GCS ([#8077](https://github.com/quay/quay/issues/8077))
+### [Redhat-3.17] PROJQUAY-14537: Fix
+- [93b994fe1](https://github.com/quay/quay/commit/93b994fe1d684dc88a6b28bc75101caf724bc404): Allow the use of proxy servers during streaming of blobs ([#8162](https://github.com/quay/quay/issues/8162))
+### [Redhat-3.17] PROJQUAY-14540: Fix(Cve)
+- [f686c921a](https://github.com/quay/quay/commit/f686c921a88328fd64a80d5586c7d9f234ba0c41): CVE-2026-119025 - bump open to 11.0.0 ([#8216](https://github.com/quay/quay/issues/8216))
+### [Redhat-3.17] PROJQUAY-14759: Fix(Proxy_cache)
+- [22777814a](https://github.com/quay/quay/commit/22777814aa5eecfa96f7f15ea3539037342f4d32): Resolve racing conditions during creation of repositories and tags ([#8241](https://github.com/quay/quay/issues/8241))
 
 <a name="v3.17.7"></a>
-## [v3.17.7] - 2026-11-03
+## [v3.17.7] - 2026-11-06
+### NO-ISSUE: Fix(Keyserver)
+- [6187a3153](https://github.com/quay/quay/commit/6187a31532f3b42709e3bbaf7e3dc76a85d387d1): add validation to service key lifecycle operations
+### [Redhat-3.17] NO-ISSUE: Docs(Changelog)
+- [53c507c54](https://github.com/quay/quay/commit/53c507c54e87aa34c653a5dded829ee90c80a8c9): add v3.17.6 and v3.17.7 release notes ([#7934](https://github.com/quay/quay/issues/7934))
 ### [Redhat-3.17] NO-ISSUE: Fix(Ci)
 - [82539235e](https://github.com/quay/quay/commit/82539235ea93159b6649db99fee36058b72cfbfb): verify confirmed robot team membership after upgrade ([#7784](https://github.com/quay/quay/issues/7784))
 ### [Redhat-3.17] NO-ISSUE: Fix(Nginx)
@@ -17,13 +56,19 @@
 ### [Redhat-3.17] NO-ISSUE: Fix(Web-Ui)
 - [c352384e2](https://github.com/quay/quay/commit/c352384e2ae39a3c6b10ce3ce02d247afad5aa8d): update valueRef synchronously in onChange to prevent stale-ref on blur ([#7879](https://github.com/quay/quay/issues/7879))
 ### [Redhat-3.17] NO-ISSUE: Test(Playwright)
+- [f3d2492d3](https://github.com/quay/quay/commit/f3d2492d318fef92fc39cbb804e8a7b4dc376fc1): backport branding tests and prerequisites ([#7968](https://github.com/quay/quay/issues/7968))
 - [875545f21](https://github.com/quay/quay/commit/875545f2198bb9a70be4dc40698d2ae34fb8c250): use exact superuser repository locator ([#7855](https://github.com/quay/quay/issues/7855))
 ### [Redhat-3.17] NO-ISSUE: Test(Playwright): Tag Mail-Dependent Usage-Logs Specs With @Feature
 - [afca458b1](https://github.com/quay/quay/commit/afca458b17865fa70b5c40e2c45f0b49cd26c7e2): MAILING ([#7713](https://github.com/quay/quay/issues/7713))
 ### [Redhat-3.17] NO-ISSUE: Test(Web)
+- [1d952d8f7](https://github.com/quay/quay/commit/1d952d8f7b83f8da8032aec0c53e82201bb5d914): extend security scan beforeAll timeout for clair poll ([#7941](https://github.com/quay/quay/issues/7941))
 - [2a7a9cccb](https://github.com/quay/quay/commit/2a7a9cccbcad66e8c781371ad15e21f494a35f77): match tag expiration time option exactly ([#7728](https://github.com/quay/quay/issues/7728))
 ### [Redhat-3.17] PROJQUAY-13351: Fix(Cve)
 - [de763089a](https://github.com/quay/quay/commit/de763089a722598d0351d67d95e7feb55bd5db72): bump source-map-js for CVE-2026-93749 ([#7809](https://github.com/quay/quay/issues/7809))
+### [Redhat-3.17] PROJQUAY-13383: Fix(Ui)
+- [d0a730dd4](https://github.com/quay/quay/commit/d0a730dd4af077df21d02c4be3c3f12589b3c47a): reset pagination to page 1 on search ([#7422](https://github.com/quay/quay/issues/7422))
+### [Redhat-3.17] PROJQUAY-13742: Fix(Cve): CVE-2026-110642
+- [2396b4035](https://github.com/quay/quay/commit/2396b4035a274f7b3c38015aed093f8f2db29d20): Bump xhtml2pdf to 0.2.19 ([#7949](https://github.com/quay/quay/issues/7949))
 ### [Redhat-3.17] PROJQUAY-13831: Fix(Cve)
 - [34b304a6f](https://github.com/quay/quay/commit/34b304a6ff57383ee04dad56d453facda7ff1f22): CVE-2026-112390 - bump pillow ([#7895](https://github.com/quay/quay/issues/7895))
 ### [Redhat-3.17] PROJQUAY-13932: Fix(Ci)
@@ -36,6 +81,10 @@
 - [4b0181b9e](https://github.com/quay/quay/commit/4b0181b9edbce59761ff711d5c9df6b03546b4a8): bump oauthlib to v4.0.0 ([#7921](https://github.com/quay/quay/issues/7921))
 ### [Redhat-3.17] PROJQUAY-14107: Fix(Notifications)
 - [9083bf87c](https://github.com/quay/quay/commit/9083bf87ca0c38bc42a3c71f4095ef37d4c08af0): apply filters to notification table ([#7901](https://github.com/quay/quay/issues/7901))
+### Pull Requests
+- Merge pull request [#45](https://github.com/quay/quay/issues/45) from Marcusk19/rosella-redhat-3.17
+- Merge pull request [#27](https://github.com/quay/quay/issues/27) from bcaton85/redhat-3.17-CVE-2026-110697
+
 
 <a name="v3.17.6"></a>
 ## [v3.17.6] - 2026-10-13
@@ -931,6 +980,116 @@
 ### [Redhat-3.17] PROJQUAY-9750: Fix(Ui)
 - [c870d358b](https://github.com/quay/quay/commit/c870d358bddd19d517f158f90bcb32d2e281d14d): replace datetime-local inputs with PatternFly DatePicker + TimePicker ([#5354](https://github.com/quay/quay/issues/5354))
 
+<a name="v3.16.7"></a>
+## [v3.16.7] - 2026-11-06
+### Fix
+- [485c3f415](https://github.com/quay/quay/commit/485c3f4151137587fefd991787a95b6b678f7093): add pushgateway submodule for redhat-3.16 ([#7450](https://github.com/quay/quay/issues/7450))
+### NO-ISSUE: Fix(Keyserver)
+- [04103a16a](https://github.com/quay/quay/commit/04103a16a03471fdb8fac5949505d8a85d7204b3): add validation to service key lifecycle operations
+### PROJQUAY-12879: Fix(Cve)
+- [540222f4e](https://github.com/quay/quay/commit/540222f4e1423e38f9df3afd6ea05a62236380e7): bump lxml to 6.1.3 for CVE-2026-49825 ([#7246](https://github.com/quay/quay/issues/7246))
+### PROJQUAY-12963: Fix(Cve)
+- [6e82a3430](https://github.com/quay/quay/commit/6e82a3430c03abc13afff5c79a36592311a9e641): CVE-2026-84292 - bump fast-uri ([#7124](https://github.com/quay/quay/issues/7124))
+### [Redhat-3.16] NO-ISSUE: Chore(Ci)
+- [a92dde144](https://github.com/quay/quay/commit/a92dde144069a0ac5aafb64585db3631188d508f): make e2e test coverage check non-blocking ([#7275](https://github.com/quay/quay/issues/7275))
+### [Redhat-3.16] NO-ISSUE: Chore(Web)
+- [fa9a65f59](https://github.com/quay/quay/commit/fa9a65f5931781a0543c2bdc5b8eaf8c035c2016): remove Cypress and all associated infrastructure ([#7369](https://github.com/quay/quay/issues/7369))
+### [Redhat-3.16] NO-ISSUE: Ci(Sentinel)
+- [1c160d5d9](https://github.com/quay/quay/commit/1c160d5d9314d0c3a63e15a4022c9a9643b0ebe4): skip web suites for workflow-only changes ([#7271](https://github.com/quay/quay/issues/7271))
+### [Redhat-3.16] NO-ISSUE: Docs(Changelog)
+- [a1d89d4ac](https://github.com/quay/quay/commit/a1d89d4ac5cf85193bc1db04830b12214c55aba0): add v3.16.7 release notes ([#7935](https://github.com/quay/quay/issues/7935))
+### [Redhat-3.16] NO-ISSUE: Feat(CI)
+- [f4d2de119](https://github.com/quay/quay/commit/f4d2de119364282691fe46e42bc975e3e6fe5079): Playwright update seed and verify tests. ([#7775](https://github.com/quay/quay/issues/7775))
+### [Redhat-3.16] NO-ISSUE: Feat(Playwright)
+- [bf4e6a210](https://github.com/quay/quay/commit/bf4e6a2101fddd660425da04aa5d65837ef966b7): attach server spans to failed tests and trace API requests ([#7357](https://github.com/quay/quay/issues/7357))
+### [Redhat-3.16] NO-ISSUE: Fix
+- [ea5e2cc9f](https://github.com/quay/quay/commit/ea5e2cc9f1062b2f45d356bc4df2ef819f01aeff): fix DOM XSS in OAuth local callback JSON response ([#7540](https://github.com/quay/quay/issues/7540))
+### [Redhat-3.16] NO-ISSUE: Fix(CI)
+- [f7b988165](https://github.com/quay/quay/commit/f7b988165f41df26766506b40e93cc1d2da5a419): seed confirmed robot team membership for upgrade tests ([#7776](https://github.com/quay/quay/issues/7776))
+### [Redhat-3.16] NO-ISSUE: Fix(Ci)
+- [673f248e0](https://github.com/quay/quay/commit/673f248e08320fbedbe34578305a95a7187d24f3): skip the web suite for repo-metadata-only changes ([#7412](https://github.com/quay/quay/issues/7412))
+- [4f334d58d](https://github.com/quay/quay/commit/4f334d58d4205e452a7407e8d3fff97de2b8b697): skip the web suite for CI-irrelevant workflow edit. ([#7329](https://github.com/quay/quay/issues/7329))
+### [Redhat-3.16] NO-ISSUE: Fix(Cve)
+- [dae4581af](https://github.com/quay/quay/commit/dae4581afe27d5b64032653ea65ceebd9aff4a4e): bump compression to 1.8.2 ([#7317](https://github.com/quay/quay/issues/7317))
+### [Redhat-3.16] NO-ISSUE: Fix(Playwright)
+- [8bc266ebe](https://github.com/quay/quay/commit/8bc266ebe954c84ca6ec639fd650e3f384e10b07): disable path validation in orasAttach ([#7782](https://github.com/quay/quay/issues/7782))
+- [c398e611c](https://github.com/quay/quay/commit/c398e611cfff44453445a5ee5e18dec8d34ece51): use exact repo locators in readonly-repos spec ([#7704](https://github.com/quay/quay/issues/7704))
+- [4e6172ec4](https://github.com/quay/quay/commit/4e6172ec4986992916254c6e3f8b083c385f3259): raise expanded-view beforeAll timeout and log retry errors ([#7387](https://github.com/quay/quay/issues/7387))
+- [fcf363b80](https://github.com/quay/quay/commit/fcf363b805fed42f4aceb3d4e975b8509d922a1c): pin CI image Chromium to lockfile version ([#7367](https://github.com/quay/quay/issues/7367))
+- [92a716cfa](https://github.com/quay/quay/commit/92a716cfa7a77249eeb34d8e7e2da5c7fee690af): filter by name in superuser user-management assertions ([#7318](https://github.com/quay/quay/issues/7318))
+- [66fd6698c](https://github.com/quay/quay/commit/66fd6698ca0197204139d161510d2133dd7890cd): credential the api fixture so the fresh-login retry is armed ([#7309](https://github.com/quay/quay/issues/7309))
+- [315259ca0](https://github.com/quay/quay/commit/315259ca0e892987049fcb06caa8b681c30cc14e): clear leaked theme preference in the auto-theme test ([#7263](https://github.com/quay/quay/issues/7263))
+- [516ab03ae](https://github.com/quay/quay/commit/516ab03aee4a3819199412a9e61ea9105a10a12c): wrap superuser API helpers i… ([#7256](https://github.com/quay/quay/issues/7256))
+- [5d8dc81a9](https://github.com/quay/quay/commit/5d8dc81a993257af8538c92ca414fc80e309c81d): give each readonly-superuser describe its own org name ([#7255](https://github.com/quay/quay/issues/7255))
+### [Redhat-3.16] NO-ISSUE: Fix(Ssrf)
+- [3bcf1b706](https://github.com/quay/quay/commit/3bcf1b706902b5c4fea8f4f1df85210cec0fc053): proxy-aware validation for mirror and proxy cache ([#7453](https://github.com/quay/quay/issues/7453))
+### [Redhat-3.16] NO-ISSUE: Fix(Web)
+- [459b0027d](https://github.com/quay/quay/commit/459b0027d7b2067dc85305b729b6686868dc2c15): resolve Playwright TEST_USERS per auth mode ([#7884](https://github.com/quay/quay/issues/7884))
+### [Redhat-3.16] NO-ISSUE: Fix(Web-Ui)
+- [7b6dbac2a](https://github.com/quay/quay/commit/7b6dbac2a5877435d46899e26820cb2133b346b4): update valueRef synchronously in onChange to prevent stale-ref on blur ([#7904](https://github.com/quay/quay/issues/7904))
+### [Redhat-3.16] NO-ISSUE: Optimize
+- [5c51d192a](https://github.com/quay/quay/commit/5c51d192a2016e221058a3c6ffee79c2f8f550bc): Read all repo permissions in bulk rather than one at a time ([#7348](https://github.com/quay/quay/issues/7348))
+### [Redhat-3.16] NO-ISSUE: Permissions
+- [cd8ea4034](https://github.com/quay/quay/commit/cd8ea4034bb39edb4f49dfe42c09a7e0e61eacc2): Optimize loading of permissions on UI login ([#6230](https://github.com/quay/quay/issues/6230))
+### [Redhat-3.16] NO-ISSUE: Test(Playwright)
+- [26966be70](https://github.com/quay/quay/commit/26966be70f5169d26f4faac6273207f7701d7358): backport branding tests and prerequisites ([#7992](https://github.com/quay/quay/issues/7992))
+- [460aac708](https://github.com/quay/quay/commit/460aac708326216a6f3af14e9b4feddb49b5dd6b): use exact superuser repository locator ([#7856](https://github.com/quay/quay/issues/7856))
+- [28b0f1597](https://github.com/quay/quay/commit/28b0f1597c95f2f23972c244f867634ff54d6257): drop e2e tests for features absent from 3.16 ([#7683](https://github.com/quay/quay/issues/7683))
+- [7f9e73909](https://github.com/quay/quay/commit/7f9e7390959ba0be2ac863494a8bad5e57ba8d93): tag webhook-receiving specs [@webhook](https://github.com/webhook) ([#7606](https://github.com/quay/quay/issues/7606))
+- [ff9162c0c](https://github.com/quay/quay/commit/ff9162c0c6283854ec64cc5875167ff59785e793): retry all mail requests ([#7360](https://github.com/quay/quay/issues/7360)) ([#7362](https://github.com/quay/quay/issues/7362))
+### [Redhat-3.16] PROJQUAY-10656, PROJQUAY-10788: Fix
+- [8a2a75dc2](https://github.com/quay/quay/commit/8a2a75dc20f9f98d9072616aa12f4a346e8b0c28): preserve site-packages in PYTHONPATH for migrations and supervisord ([#7669](https://github.com/quay/quay/issues/7669))
+### [Redhat-3.16] PROJQUAY-11177: Fix(Quota)
+- [5ac958ec7](https://github.com/quay/quay/commit/5ac958ec7ed605e9636d6db7ba651daa05130373): route superuser org quota writes to superuser API ([#7462](https://github.com/quay/quay/issues/7462))
+### [Redhat-3.16] PROJQUAY-11694: Oci
+- [74fc20413](https://github.com/quay/quay/commit/74fc2041341d2ab292585a24aea99681687c4a51): Fix lazy manifest loader for OCI images to properly accept mixed indexes ([#6129](https://github.com/quay/quay/issues/6129))
+### [Redhat-3.16] PROJQUAY-12223: Fix(Referrers)
+- [1247a6b61](https://github.com/quay/quay/commit/1247a6b613fe89ce9460f50c2f12fe41e41b166e): invalidate cache on manifest push with subject ([#7276](https://github.com/quay/quay/issues/7276))
+### [Redhat-3.16] PROJQUAY-13273: Fix(Playwright)
+- [233f692a2](https://github.com/quay/quay/commit/233f692a27dff29191ce90ae120f590d77de9c2a): route superuser build GET through fresh-login retry ([#7248](https://github.com/quay/quay/issues/7248))
+### [Redhat-3.16] PROJQUAY-13319: Fix(Superuser)
+- [5b3f84df9](https://github.com/quay/quay/commit/5b3f84df9def75a897f226511020de182f2475b1): fix BuildTrigger.to_dict() AttributeError and BuildLogs loading race ([#7239](https://github.com/quay/quay/issues/7239))
+### [Redhat-3.16] PROJQUAY-13322: Fix(Build-Logs)
+- [e130b3242](https://github.com/quay/quay/commit/e130b32420a8f62e6b648810857c4cb6330189be): handle archived logs in superuser build logs page ([#7240](https://github.com/quay/quay/issues/7240))
+### [Redhat-3.16] PROJQUAY-13335: Test(V2)
+- [32b119f21](https://github.com/quay/quay/commit/32b119f21a8745110650106b2a1e7f4dbf5013c4): add quota enforcement integration tests for V2 registry push operations ([#7281](https://github.com/quay/quay/issues/7281))
+### [Redhat-3.16] PROJQUAY-13337: Fix(Quota)
+- [d1320c868](https://github.com/quay/quay/commit/d1320c868091081d51f00abae9b0daa7345da05b): cancel rejected blob uploads ([#7288](https://github.com/quay/quay/issues/7288))
+### [Redhat-3.16] PROJQUAY-13350: Fix(Cve)
+- [f47fdd961](https://github.com/quay/quay/commit/f47fdd961f87a918424c1d078c5495c1ee9d6a9f): bump source-map-js ([#7813](https://github.com/quay/quay/issues/7813))
+### [Redhat-3.16] PROJQUAY-13419: Fix(Quota)
+- [6dcb77bc7](https://github.com/quay/quay/commit/6dcb77bc7c5c866856c3c5010fe8fe0aaf376720): allow superusers to manage quota limits ([#7457](https://github.com/quay/quay/issues/7457))
+### [Redhat-3.16] PROJQUAY-13436: Fix(Deps)
+- [738d05e27](https://github.com/quay/quay/commit/738d05e27c214d2767a638237d3fb0024dd84a4f): bump pypdf, urllib3 and other CVE pins ([#7613](https://github.com/quay/quay/issues/7613))
+### [Redhat-3.16] PROJQUAY-13453: Fix(Cve)
+- [71b8b4f4e](https://github.com/quay/quay/commit/71b8b4f4eae4e23fc5b540c7f5171e2f6de66b42): CVE-2026-101918 - PyJWT ([#7598](https://github.com/quay/quay/issues/7598))
+### [Redhat-3.16] PROJQUAY-13536: Fix(Deps)
+- [f9d72d083](https://github.com/quay/quay/commit/f9d72d08358e80dd85006c12f91b6fbc299842ae): bump cryptography to 50.0.0 and pyOpenSSL to 26.4.0 ([#7628](https://github.com/quay/quay/issues/7628))
+### [Redhat-3.16] PROJQUAY-13568: Fix(Deps)
+- [ba58ed470](https://github.com/quay/quay/commit/ba58ed470456ff7ab96b523140551b958c9c2cfc): bump click to 8.3.3 ([#7654](https://github.com/quay/quay/issues/7654))
+### [Redhat-3.16] PROJQUAY-13741: Fix(Cve): CVE-2026-110642
+- [8042a7acd](https://github.com/quay/quay/commit/8042a7acd73a570b8e6c056e9513676341dbe263): Bump xhtml2pdf to 0.2.19 ([#7950](https://github.com/quay/quay/issues/7950))
+### [Redhat-3.16] PROJQUAY-13830: Fix(Cve)
+- [36d932114](https://github.com/quay/quay/commit/36d932114e302f49ce4510c26c0a8435411d5480): CVE-2026-112390 - bump pillow ([#7894](https://github.com/quay/quay/issues/7894))
+### [Redhat-3.16] PROJQUAY-13931: Fix(Ci)
+- [818ca4754](https://github.com/quay/quay/commit/818ca4754c3d972c2bcbd1adea45e730a9a294ca): route e2e traffic through proxy env vars ([#7769](https://github.com/quay/quay/issues/7769))
+### [Redhat-3.16] PROJQUAY-14044: Fix(Build-Logs)
+- [ad338c92e](https://github.com/quay/quay/commit/ad338c92e2f90d73000d0068f6a2a33027311f2b): serve archived build logs that GCS already decoded ([#7851](https://github.com/quay/quay/issues/7851))
+### [Redhat-3.16] PROJQUAY-14083: Fix(Labels)
+- [fb93651f0](https://github.com/quay/quay/commit/fb93651f0b53873115c5385f33309fae954fa0f1): fix label-editor commit race and pin multiarch playwright fixture ([#7880](https://github.com/quay/quay/issues/7880))
+### [Redhat-3.16] PROJQUAY-14101: Fix(Deps)
+- [1ecd8d367](https://github.com/quay/quay/commit/1ecd8d3675d637eea2990358bdb5a00bbcb11d50): bump oauthlib to v4.0.0 ([#7922](https://github.com/quay/quay/issues/7922))
+### [Redhat-3.16] PROJQUAY-8272: Fix(Oci)
+- [aaf3270ee](https://github.com/quay/quay/commit/aaf3270ee9c51e4700faa3be58adc02f033e6d13): skip label validation for nested manifest indexes ([#7310](https://github.com/quay/quay/issues/7310))
+### [Redhat-3.16] PROJQUAY-9314: Chore(Deps)
+- [28df034c1](https://github.com/quay/quay/commit/28df034c19ba2af588c0d8128a9b3322b23e6822): upgrade redis version, remove redis-py-cluster ([#7272](https://github.com/quay/quay/issues/7272))
+### [Redhat-3.16] QUAYIO-2183: Fix(Logging)
+- [145050cfe](https://github.com/quay/quay/commit/145050cfec75d58bc2f36c0cb1b5b447b6e8eaca): downgrade client-caused bearer token errors from ERROR to WARNING ([#7336](https://github.com/quay/quay/issues/7336))
+### Pull Requests
+- Merge pull request [#46](https://github.com/quay/quay/issues/46) from Marcusk19/rosella-redhat-3.16
+- Merge pull request [#28](https://github.com/quay/quay/issues/28) from bcaton85/redhat-3.16-CVE-2026-110697
+
+
 <a name="v3.16.6"></a>
 ## [v3.16.6] - 2026-09-16
 ### PROJQUAY-12125: Chore(Deps)
@@ -1461,6 +1620,50 @@
 LDAP lookup of robot accounts in the UI for granting permission has been dropped in context of permissions granting. This impacts Users from LDAP if they have not logged in to Quay already (pre provisioning) as a Federation User will only be available after logging in or being part of a Team.
 
 
+<a name="v3.15.9"></a>
+## [v3.15.9] - 2026-11-06
+### Chore
+- [4c3576ea9](https://github.com/quay/quay/commit/4c3576ea951f7a48ad4ddcc83f27c556e1048fcc): remove NODE_OPTIONS=--openssl-legacy-provider (rejected by Node.js 22) ([#7625](https://github.com/quay/quay/issues/7625))
+- [80c8395b8](https://github.com/quay/quay/commit/80c8395b8c47ecd964d8dae968836ded2737d47e): remove python-unversioned-command (not available on RHEL 8) ([#7619](https://github.com/quay/quay/issues/7619))
+- [32c8877bb](https://github.com/quay/quay/commit/32c8877bb5479151fbfce2d4eebbc4536e4127ce): add pushgateway git submodule for ART builds ([#7567](https://github.com/quay/quay/issues/7567))
+### Fix
+- [9b3a9fd0f](https://github.com/quay/quay/commit/9b3a9fd0f434d26e1d97afc5e5ff7ad05a866029): specify site packages path for extra CA certificates
+### NO-ISSUE: Fix(Keyserver)
+- [09c6c4232](https://github.com/quay/quay/commit/09c6c4232259a9604507df90d9e86a2286be0f7e): add validation to service key lifecycle operations
+### PROJQUAY-12878: Fix(Cve)
+- [60a2b7560](https://github.com/quay/quay/commit/60a2b75604aa2acc388bcdfcc08f45c179a92760): bump lxml to 6.1.3 for CVE-2026-49825 ([#7282](https://github.com/quay/quay/issues/7282))
+### [Redhat-3.15] NO-ISSUE: Fix(Cve)
+- [a963c4b16](https://github.com/quay/quay/commit/a963c4b16df2a74392e8dcd3af79af5d4008340e): bump compression to 1.8.2 ([#7316](https://github.com/quay/quay/issues/7316))
+### [Redhat-3.15] PROJQUAY-12853: Fix(Cve)
+- [32b6b448d](https://github.com/quay/quay/commit/32b6b448d2598d142d71983f90e167d1d4e05810): CVE-2026-54770 - bump WebOb ([#7092](https://github.com/quay/quay/issues/7092))
+### [Redhat-3.15] PROJQUAY-12892: Fix(Cve): CVE-2026-59879
+- [ef9d036d7](https://github.com/quay/quay/commit/ef9d036d7253d4bb888d0d53e674a3a590b48fd2): Bump immutable to 5.1.9 ([#7115](https://github.com/quay/quay/issues/7115))
+### [Redhat-3.15] PROJQUAY-12923: Fix(Cve)
+- [daf22b65a](https://github.com/quay/quay/commit/daf22b65ac6e0dde3d5f324d7e499c3e3c6960f9): CVE-2026-84375 - Bump js-yaml to 3.15.2/4.3.2 ([#7071](https://github.com/quay/quay/issues/7071))
+### [Redhat-3.15] PROJQUAY-12994: Fix(Cve): CVE-2026-82417
+- [ac2592efb](https://github.com/quay/quay/commit/ac2592efbad2a3a5e73ffe22516a4f4d27ab2cbf): Bump qs to 6.16.0 ([#7180](https://github.com/quay/quay/issues/7180))
+### [Redhat-3.15] PROJQUAY-13348: Fix(Cve)
+- [f0ca50e6d](https://github.com/quay/quay/commit/f0ca50e6d0cb9e39f61cece7fc3ca1ffe76955c4): bump source-map-js ([#7814](https://github.com/quay/quay/issues/7814))
+### [Redhat-3.15] PROJQUAY-13435: Fix(Deps)
+- [56df14139](https://github.com/quay/quay/commit/56df1413946b4150c0ea8c6531b5dbd810d4dd10): bump pypdf, urllib3 and other CVE pins ([#7614](https://github.com/quay/quay/issues/7614))
+### [Redhat-3.15] PROJQUAY-13452: Fix(Cve)
+- [6b2b40ea1](https://github.com/quay/quay/commit/6b2b40ea1692026e741a65d6a18e21cdb9af3463): CVE-2026-101918 - PyJWT ([#7599](https://github.com/quay/quay/issues/7599))
+### [Redhat-3.15] PROJQUAY-13537: Fix(Deps)
+- [d104d5cfa](https://github.com/quay/quay/commit/d104d5cfaf14a6b80b06dac177f29606d2fd58e8): bump cryptography to 50.0.0 and pyOpenSSL to 26.4.0 ([#7629](https://github.com/quay/quay/issues/7629))
+### [Redhat-3.15] PROJQUAY-13569: Fix(Deps)
+- [cdc64034b](https://github.com/quay/quay/commit/cdc64034b07f81bf19981eaa58aab6bd441964fa): bump click to 8.3.3 ([#7655](https://github.com/quay/quay/issues/7655))
+### [Redhat-3.15] PROJQUAY-13745
+- [175d9450b](https://github.com/quay/quay/commit/175d9450bf5b64f1cfe2bd13bb76be788680e9c9): Fix for quay onboarding issue ([#7691](https://github.com/quay/quay/issues/7691))
+### [Redhat-3.15] PROJQUAY-13828: Fix(Cve)
+- [58c81eb33](https://github.com/quay/quay/commit/58c81eb33d447c902cbca31f30f154a01be352d6): CVE-2026-112390 - bump pillow ([#7893](https://github.com/quay/quay/issues/7893))
+### [Redhat-3.15] PROJQUAY-14100: Fix(Deps)
+- [131a6f4a6](https://github.com/quay/quay/commit/131a6f4a6859fb83a2fa652c4620fb5c1bdb4020): bump oauthlib to v4.0.0 ([#7923](https://github.com/quay/quay/issues/7923))
+### Pull Requests
+- Merge pull request [#48](https://github.com/quay/quay/issues/48) from Marcusk19/rosella-redhat-3.15
+- Merge pull request [#38](https://github.com/quay/quay/issues/38) from Marcusk19/redhat-3.15-site-packages
+- Merge pull request [#29](https://github.com/quay/quay/issues/29) from bcaton85/redhat-3.15-CVE-2026-110697
+
+
 <a name="v3.15.8"></a>
 ## [v3.15.8] - 2026-08-31
 ### PROJQUAY-12218: Chore(Deps): Chore(Deps)
@@ -1853,6 +2056,48 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 ### [Redhat-3.15] Ui
 - [8bc4c4e6b](https://github.com/quay/quay/commit/8bc4c4e6b1d9f18e1ea129b3fa3ddcbe6dfad48f): loading repository list immediately (PROJQUAY-5752) ([#4088](https://github.com/quay/quay/issues/4088))
 - [0ec617c12](https://github.com/quay/quay/commit/0ec617c127d8036805ba54dd6efaa6de8614fc85): Add notification drawer to ui (PROJQUAY-6305) ([#4020](https://github.com/quay/quay/issues/4020))
+
+<a name="v3.14.10"></a>
+## [v3.14.10] - 2026-11-06
+### Fix
+- [4d715da83](https://github.com/quay/quay/commit/4d715da8311994b67368cbce0647be7b0682caaf): specify site packages path for extra CA certificates
+### NO-ISSUE: Fix(Keyserver)
+- [84270a95f](https://github.com/quay/quay/commit/84270a95f26d20b85aa8a7a06aac80940222e89e): add validation to service key lifecycle operations
+### PROJQUAY-12877: Fix(Cve)
+- [35bc19f78](https://github.com/quay/quay/commit/35bc19f78d90891c72601d8a0c24205538e13d48): bump lxml to 6.1.3 for CVE-2026-49825 ([#7283](https://github.com/quay/quay/issues/7283))
+### PROJQUAY-12967: Fix(Cve)
+- [862d89a70](https://github.com/quay/quay/commit/862d89a70306803f6f151aa782c3a431c977765c): CVE-2026-84292 - bump fast-uri ([#7123](https://github.com/quay/quay/issues/7123))
+### PROJQUAY-13522: Fix(Deps)
+- [3c2c1da5d](https://github.com/quay/quay/commit/3c2c1da5d3a8d97f0d3622fff9f7fe8e991c7a35): update proxy-addr to 2.0.8 ([#7915](https://github.com/quay/quay/issues/7915))
+### [Redhat-3.14] NO-ISSUE: Fix(Cve): CVE-2026-59879
+- [55cfa0e86](https://github.com/quay/quay/commit/55cfa0e866f833a13bc9c8d8812f653f70544ca2): Bump immutable to 5.1.9 ([#7116](https://github.com/quay/quay/issues/7116))
+### [Redhat-3.14] PROJQUAY-12853: Fix(Cve)
+- [94e544141](https://github.com/quay/quay/commit/94e5441417f9194ccb5ce5f76739092907e1bd20): CVE-2026-54770 - bump WebOb ([#7093](https://github.com/quay/quay/issues/7093))
+### [Redhat-3.14] PROJQUAY-12993: Fix(Cve): CVE-2026-82417
+- [60019b209](https://github.com/quay/quay/commit/60019b209e6612db144637292dcf6531cea95b44): Bump qs to 6.16.0 ([#7181](https://github.com/quay/quay/issues/7181))
+### [Redhat-3.14] PROJQUAY-13198: Fix(Cve)
+- [fb7acbe0b](https://github.com/quay/quay/commit/fb7acbe0b7ff5387cd5459c9fcab26ba34d79524): bump compression to 1.8.2 ([#7313](https://github.com/quay/quay/issues/7313))
+### [Redhat-3.14] PROJQUAY-13349: Fix(Cve)
+- [d2b352cff](https://github.com/quay/quay/commit/d2b352cff8cc812ad6dd7cefa0c271118c262048): bump source-map-js for CVE-2026-93749 ([#7828](https://github.com/quay/quay/issues/7828))
+### [Redhat-3.14] PROJQUAY-13434: Fix(Deps)
+- [dc5ab39a8](https://github.com/quay/quay/commit/dc5ab39a826b6763cc67d0f3bebf44f94194f5ed): bump pypdf, urllib3 and other CVE pins ([#7616](https://github.com/quay/quay/issues/7616))
+### [Redhat-3.14] PROJQUAY-13451: Fix(Cve)
+- [0941a9358](https://github.com/quay/quay/commit/0941a93582284144a64e731cbb98eaaa805dab64): CVE-2026-101918 - PyJWT ([#7600](https://github.com/quay/quay/issues/7600))
+### [Redhat-3.14] PROJQUAY-13538: Fix(Deps)
+- [d5a6c19c1](https://github.com/quay/quay/commit/d5a6c19c12f326ebc9fff1ec90648620f0303b3e): bump cryptography to 50.0.0 and pyOpenSSL to 26.4.0 ([#7630](https://github.com/quay/quay/issues/7630))
+### [Redhat-3.14] PROJQUAY-13570: Fix(Deps)
+- [2350e7132](https://github.com/quay/quay/commit/2350e71320b25bf06cadb27897456e678c222bae): bump click to 8.3.3 ([#7656](https://github.com/quay/quay/issues/7656))
+### [Redhat-3.14] PROJQUAY-13746
+- [2af622dc3](https://github.com/quay/quay/commit/2af622dc3b354c75db856f11580d76352368ce99): Fix for quay onboarding issue ([#7692](https://github.com/quay/quay/issues/7692))
+### [Redhat-3.14] PROJQUAY-13827: Fix(Cve)
+- [7b92192d7](https://github.com/quay/quay/commit/7b92192d7bb79cf5041803e35802fb945da84a4e): CVE-2026-112390 - bump pillow ([#7892](https://github.com/quay/quay/issues/7892))
+### [Redhat-3.14] PROJQUAY-14098: Fix(Deps)
+- [a51c9e636](https://github.com/quay/quay/commit/a51c9e636b860a8ccf1ac270ccc298e1dade0d87): bump oauthlib to v4.0.0 ([#7924](https://github.com/quay/quay/issues/7924))
+### Pull Requests
+- Merge pull request [#47](https://github.com/quay/quay/issues/47) from Marcusk19/rosella-redhat-3.14
+- Merge pull request [#37](https://github.com/quay/quay/issues/37) from Marcusk19/redhat-3.14-site-packages
+- Merge pull request [#30](https://github.com/quay/quay/issues/30) from bcaton85/redhat-3.14-CVE-2026-110697
+
 
 <a name="v3.14.9"></a>
 ## [v3.14.9] - 2026-09-04
@@ -2628,6 +2873,40 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 - [fc9a895b5](https://github.com/quay/quay/commit/fc9a895b5c33f4d792940cc964758bce8db92015): clear state on delete autoprune policies (PROJQUAY-8003) ([#3279](https://github.com/quay/quay/issues/3279))
 ### [Redhat-3.13] Validator
 - [785a8bd6c](https://github.com/quay/quay/commit/785a8bd6c05067c20a65304b20155753d9ecc309): Remove logging of database password (PROJQUAY-8059) ([#3335](https://github.com/quay/quay/issues/3335))
+
+<a name="v3.12.24"></a>
+## [v3.12.24] - 2026-11-06
+### Align Containerfile.Art With Redhat-3.14
+- [5cd7a13ba](https://github.com/quay/quay/commit/5cd7a13baff89005f1af422e070b2fea3cf9ad8a): remove RHEL 9-specific packages ([#7689](https://github.com/quay/quay/issues/7689))
+### Chore
+- [add71bcb8](https://github.com/quay/quay/commit/add71bcb891654ba521cb4d917da3dde2028fd79): Add pushgateway submodule for ART builds ([#7678](https://github.com/quay/quay/issues/7678))
+### Fix
+- [2c52f76ba](https://github.com/quay/quay/commit/2c52f76ba61c1b3f2ab78c1941389fe95031dbf8): specify site packages path for extra CA certificates
+### NO-ISSUE: Fix(Keyserver)
+- [ef67c0907](https://github.com/quay/quay/commit/ef67c0907f5dbcbcf214db7f136bb908733396d7): add validation to service key lifecycle operations
+### [Redhat-3.12] PROJQUAY-13347: Fix(Cve)
+- [3baa96673](https://github.com/quay/quay/commit/3baa96673375ea6e5ba6c8010a9ba1fcaa7acb99): bump source-map-js for CVE-2026-93749 ([#7829](https://github.com/quay/quay/issues/7829))
+### [Redhat-3.12] PROJQUAY-13433: Fix(Deps)
+- [f78643eeb](https://github.com/quay/quay/commit/f78643eeb1089690dba60907f83f7d6c834ef186): bump pypdf, urllib3 and other CVE pins ([#7617](https://github.com/quay/quay/issues/7617))
+### [Redhat-3.12] PROJQUAY-13450: Fix(Cve)
+- [68c23025e](https://github.com/quay/quay/commit/68c23025e48e65b3877ef5232f9382698a75f3b1): CVE-2026-101918 - PyJWT ([#7601](https://github.com/quay/quay/issues/7601))
+### [Redhat-3.12] PROJQUAY-13523: Fix(Cve)
+- [f88ebc500](https://github.com/quay/quay/commit/f88ebc5005e5969c6776f35748cc15d635b8ec6b): bump proxy-addr to 2.0.8 ([#7920](https://github.com/quay/quay/issues/7920))
+### [Redhat-3.12] PROJQUAY-13539: Fix(Deps)
+- [189d506ad](https://github.com/quay/quay/commit/189d506ad8993ea9fefed0b19fb2ee77d8ad14cb): bump cryptography to 50.0.0 and pyOpenSSL to 26.4.0 ([#7631](https://github.com/quay/quay/issues/7631))
+### [Redhat-3.12] PROJQUAY-13571: Fix(Deps)
+- [89d1f5edb](https://github.com/quay/quay/commit/89d1f5edb94f5f0de0e02660ec75af733f116bb0): bump click to 8.3.3 ([#7657](https://github.com/quay/quay/issues/7657))
+### [Redhat-3.12] PROJQUAY-13747
+- [c414968a1](https://github.com/quay/quay/commit/c414968a167587eb5cb1c1ba7a0d15ebea6ea23c): Fix for quay onboarding issue ([#7693](https://github.com/quay/quay/issues/7693))
+### [Redhat-3.12] PROJQUAY-13826: Fix(Cve)
+- [119eae3a4](https://github.com/quay/quay/commit/119eae3a4d3f0725c0dba0a5c74cb7770374ef4a): CVE-2026-112390 - bump pillow ([#7891](https://github.com/quay/quay/issues/7891))
+### [Redhat-3.12] PROJQUAY-14099: Fix(Deps)
+- [7320945d6](https://github.com/quay/quay/commit/7320945d6c0c4bdf84833d1e8eae316700b7ccdb): bump oauthlib to v4.0.0 ([#7925](https://github.com/quay/quay/issues/7925))
+### Pull Requests
+- Merge pull request [#49](https://github.com/quay/quay/issues/49) from Marcusk19/rosella-redhat-3.12
+- Merge pull request [#36](https://github.com/quay/quay/issues/36) from Marcusk19/redhat-3.12-site-packages
+- Merge pull request [#31](https://github.com/quay/quay/issues/31) from bcaton85/redhat-3.12-CVE-2026-110697
+
 
 <a name="v3.12.23"></a>
 ## [v3.12.23] - 2026-10-06
@@ -3465,6 +3744,37 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 - [5286c33f8](https://github.com/quay/quay/commit/5286c33f8c971c691567d4b46df2c38673eb1d6d): add description for log kind autoprune policy (PROJQUAY-6781) ([#2734](https://github.com/quay/quay/issues/2734))
 - [079484cd0](https://github.com/quay/quay/commit/079484cd004c92df200f8e9718bfe2e53cfcdb30): not displaying build tab when repo is mirror or readonly (PROJQUAY-6827) ([#2731](https://github.com/quay/quay/issues/2731))
 
+<a name="v3.10.28"></a>
+## [v3.10.28] - 2026-11-06
+### Fix
+- [7cf6c5d2e](https://github.com/quay/quay/commit/7cf6c5d2ea6658190abf6045f125292384ab96d6): specify site packages path for extra CA certificates ([#35](https://github.com/quay/quay/issues/35))
+- [025ec91bc](https://github.com/quay/quay/commit/025ec91bcc8be776f5a3cd7f048c8f49a5473ebb): specify site packages path for extra CA certificates
+### NO-ISSUE: Fix(Keyserver)
+- [db2040f1c](https://github.com/quay/quay/commit/db2040f1cf2fccb413aa7a058bee8f5e673bce64): add validation to service key lifecycle operations
+### [Redhat-3.10] NO-ISSUE: Chore(Containerfile)
+- [fe1a9c208](https://github.com/quay/quay/commit/fe1a9c2081b4dd743c6b42368b2cbc99f568f5c6): align Containerfile.art with 3.14/3.15 standards ([#7706](https://github.com/quay/quay/issues/7706))
+### [Redhat-3.10] PROJQUAY-13346: Fix(Cve)
+- [ee74c0644](https://github.com/quay/quay/commit/ee74c0644ad749e808b90c6c7e09b834223bfdad): bump source-map-js for CVE-2026-93749 ([#7830](https://github.com/quay/quay/issues/7830))
+### [Redhat-3.10] PROJQUAY-13432: Fix(Deps)
+- [83e7d3c2f](https://github.com/quay/quay/commit/83e7d3c2f6867580058727ba2ffee228c04073c0): bump pypdf, urllib3 and other CVE pins ([#7618](https://github.com/quay/quay/issues/7618))
+### [Redhat-3.10] PROJQUAY-13449: Fix(Cve)
+- [92e98e345](https://github.com/quay/quay/commit/92e98e3454529cadf9126529ddd755fee72282b5): CVE-2026-101918 - PyJWT ([#7603](https://github.com/quay/quay/issues/7603))
+### [Redhat-3.10] PROJQUAY-13524: Fix(Cve)
+- [0777d2a70](https://github.com/quay/quay/commit/0777d2a702f91240a07105a109b671fb23081dc7): bump proxy-addr to 2.0.8 ([#7938](https://github.com/quay/quay/issues/7938))
+### [Redhat-3.10] PROJQUAY-13540: Fix(Deps)
+- [56da3469f](https://github.com/quay/quay/commit/56da3469faad04654cb28318d658727d831523b1): bump cryptography to 50.0.0 and pyOpenSSL to 26.4.0 ([#7633](https://github.com/quay/quay/issues/7633))
+### [Redhat-3.10] PROJQUAY-13572: Fix(Deps)
+- [3b794b888](https://github.com/quay/quay/commit/3b794b888f70fbb79a77e2e2e18fda2e29cda157): bump click to 8.3.3 ([#7658](https://github.com/quay/quay/issues/7658))
+### [Redhat-3.10] PROJQUAY-13748
+- [1f6ddc29b](https://github.com/quay/quay/commit/1f6ddc29b0dda9ec088799c27670d0070803c79c): Fix for quay onboarding issue ([#7694](https://github.com/quay/quay/issues/7694))
+### [Redhat-3.10] PROJQUAY-13829: Fix(Cve)
+- [0241054b6](https://github.com/quay/quay/commit/0241054b650a22b3e6d2e699368ed7a72082d074): CVE-2026-112390 - bump pillow ([#7890](https://github.com/quay/quay/issues/7890))
+### [Redhat-3.10] PROJQUAY-14097: Fix(Deps)
+- [5f9b0cbc0](https://github.com/quay/quay/commit/5f9b0cbc06b7f9d80d3cc42adf29b2f0d35105e3): bump oauthlib to v4.0.0 ([#7926](https://github.com/quay/quay/issues/7926))
+### Pull Requests
+- Merge pull request [#50](https://github.com/quay/quay/issues/50) from Marcusk19/rosella-redhat-3.10
+
+
 <a name="v3.10.27"></a>
 ## [v3.10.27] - 2026-10-08
 ### PROJQUAY-12875: Fix(Cve)
@@ -4158,6 +4468,33 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 - [026561ce9](https://github.com/quay/quay/commit/026561ce932b237494b0f773714222f6950db38c): allow current day to be selected for tag expiration (PROJQUAY-6262) ([#2466](https://github.com/quay/quay/issues/2466))
 ### Pull Requests
 - Merge pull request [#2065](https://github.com/quay/quay/issues/2065) from dmage/merge-config-tool
+
+
+<a name="v3.9.28"></a>
+## [v3.9.28] - 2026-11-06
+### Fix
+- [f30824295](https://github.com/quay/quay/commit/f30824295a9221fbf9aa7270cef67d76a0eb6718): specify site packages path for extra CA certificates
+### NO-ISSUE: Fix(Keyserver)
+- [d495eaf78](https://github.com/quay/quay/commit/d495eaf7825b97a8d6a8844fef166a62f42ad49d): add validation to service key lifecycle operations
+### [Redhat-3.9] PROJQUAY-13439: Fix(Deps)
+- [67eb09e53](https://github.com/quay/quay/commit/67eb09e53dc053ce226628bfbb755b0278c3e6a2): bump pypdf, urllib3 and other CVE pins ([#7620](https://github.com/quay/quay/issues/7620))
+### [Redhat-3.9] PROJQUAY-13456: Fix(Cve)
+- [f2ecbe54f](https://github.com/quay/quay/commit/f2ecbe54fa0ba4601fc1ea7417e4739dcc4ba2e9): CVE-2026-101918 - PyJWT ([#7604](https://github.com/quay/quay/issues/7604))
+### [Redhat-3.9] PROJQUAY-13525: Fix(Cve)
+- [7d46a7364](https://github.com/quay/quay/commit/7d46a736491caa5ed7572dab5c40627eb68fdc59): bump proxy-addr to 2.0.8 ([#7940](https://github.com/quay/quay/issues/7940))
+### [Redhat-3.9] PROJQUAY-13541: Fix(Deps)
+- [9b0f54e45](https://github.com/quay/quay/commit/9b0f54e459b3ee2866d824000b8b235a58af29a3): bump cryptography to 50.0.0 and pyOpenSSL to 26.4.0 ([#7634](https://github.com/quay/quay/issues/7634))
+### [Redhat-3.9] PROJQUAY-13573: Fix(Deps)
+- [029e0d48b](https://github.com/quay/quay/commit/029e0d48b8892f6e43a5161521216b21669ed798): bump click to 8.3.3 ([#7659](https://github.com/quay/quay/issues/7659))
+### [Redhat-3.9] PROJQUAY-13749
+- [8c052ab04](https://github.com/quay/quay/commit/8c052ab04511efd565f0794f71e8d2a57c9df605): Fix for quay onboarding issue ([#7695](https://github.com/quay/quay/issues/7695))
+### [Redhat-3.9] PROJQUAY-13832: Fix(Cve)
+- [869c7aa75](https://github.com/quay/quay/commit/869c7aa757ded30a3f9bf107e2d5417e81bdfa5c): CVE-2026-112390 - bump pillow ([#7889](https://github.com/quay/quay/issues/7889))
+### [Redhat-3.9] PROJQUAY-14104: Fix(Deps)
+- [0979d944c](https://github.com/quay/quay/commit/0979d944cc75219633d7840fb05cd76004f46d2b): bump oauthlib to v4.0.0 ([#7927](https://github.com/quay/quay/issues/7927))
+### Pull Requests
+- Merge pull request [#51](https://github.com/quay/quay/issues/51) from Marcusk19/rosella-redhat-3.9
+- Merge pull request [#34](https://github.com/quay/quay/issues/34) from Marcusk19/redhat-3.9-site-packages
 
 
 <a name="v3.9.27"></a>
@@ -5952,7 +6289,8 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 ### Release
 - [9dd55deed](https://github.com/quay/quay/commit/9dd55deed36c82b9499b3d230802e37e35b2cbc7): fixing Release action (PROJQUAY-1486)
 
-[Unreleased]: https://github.com/quay/quay/compare/v3.17.7...HEAD
+[Unreleased]: https://github.com/quay/quay/compare/v3.17.8...HEAD
+[v3.17.8]: https://github.com/quay/quay/compare/v3.17.7...v3.17.8
 [v3.17.7]: https://github.com/quay/quay/compare/v3.17.6...v3.17.7
 [v3.17.6]: https://github.com/quay/quay/compare/v3.17.5...v3.17.6
 [v3.17.5]: https://github.com/quay/quay/compare/v3.17.4...v3.17.5
@@ -5960,14 +6298,16 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 [v3.17.3]: https://github.com/quay/quay/compare/v3.17.2...v3.17.3
 [v3.17.2]: https://github.com/quay/quay/compare/v3.17.1...v3.17.2
 [v3.17.1]: https://github.com/quay/quay/compare/v3.17.0...v3.17.1
-[v3.17.0]: https://github.com/quay/quay/compare/v3.16.6...v3.17.0
+[v3.17.0]: https://github.com/quay/quay/compare/v3.16.7...v3.17.0
+[v3.16.7]: https://github.com/quay/quay/compare/v3.16.6...v3.16.7
 [v3.16.6]: https://github.com/quay/quay/compare/v3.16.5...v3.16.6
 [v3.16.5]: https://github.com/quay/quay/compare/v3.16.4...v3.16.5
 [v3.16.4]: https://github.com/quay/quay/compare/v3.16.3...v3.16.4
 [v3.16.3]: https://github.com/quay/quay/compare/v3.16.2...v3.16.3
 [v3.16.2]: https://github.com/quay/quay/compare/v3.16.1...v3.16.2
 [v3.16.1]: https://github.com/quay/quay/compare/v3.16.0...v3.16.1
-[v3.16.0]: https://github.com/quay/quay/compare/v3.15.8...v3.16.0
+[v3.16.0]: https://github.com/quay/quay/compare/v3.15.9...v3.16.0
+[v3.15.9]: https://github.com/quay/quay/compare/v3.15.8...v3.15.9
 [v3.15.8]: https://github.com/quay/quay/compare/v3.15.7...v3.15.8
 [v3.15.7]: https://github.com/quay/quay/compare/v3.15.6...v3.15.7
 [v3.15.6]: https://github.com/quay/quay/compare/v3.15.5...v3.15.6
@@ -5976,7 +6316,8 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 [v3.15.3]: https://github.com/quay/quay/compare/v3.15.2...v3.15.3
 [v3.15.2]: https://github.com/quay/quay/compare/v3.15.1...v3.15.2
 [v3.15.1]: https://github.com/quay/quay/compare/v3.15.0...v3.15.1
-[v3.15.0]: https://github.com/quay/quay/compare/v3.14.9...v3.15.0
+[v3.15.0]: https://github.com/quay/quay/compare/v3.14.10...v3.15.0
+[v3.14.10]: https://github.com/quay/quay/compare/v3.14.9...v3.14.10
 [v3.14.9]: https://github.com/quay/quay/compare/v3.14.8...v3.14.9
 [v3.14.8]: https://github.com/quay/quay/compare/v3.14.7...v3.14.8
 [v3.14.7]: https://github.com/quay/quay/compare/v3.14.6...v3.14.7
@@ -5998,7 +6339,8 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 [v3.13.3]: https://github.com/quay/quay/compare/v3.13.2...v3.13.3
 [v3.13.2]: https://github.com/quay/quay/compare/v3.13.1...v3.13.2
 [v3.13.1]: https://github.com/quay/quay/compare/v3.13.0...v3.13.1
-[v3.13.0]: https://github.com/quay/quay/compare/v3.12.23...v3.13.0
+[v3.13.0]: https://github.com/quay/quay/compare/v3.12.24...v3.13.0
+[v3.12.24]: https://github.com/quay/quay/compare/v3.12.23...v3.12.24
 [v3.12.23]: https://github.com/quay/quay/compare/v3.12.22...v3.12.23
 [v3.12.22]: https://github.com/quay/quay/compare/v3.12.21...v3.12.22
 [v3.12.21]: https://github.com/quay/quay/compare/v3.12.20...v3.12.21
@@ -6036,7 +6378,8 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 [v3.11.3]: https://github.com/quay/quay/compare/v3.11.2...v3.11.3
 [v3.11.2]: https://github.com/quay/quay/compare/v3.11.1...v3.11.2
 [v3.11.1]: https://github.com/quay/quay/compare/v3.11.0...v3.11.1
-[v3.11.0]: https://github.com/quay/quay/compare/v3.10.27...v3.11.0
+[v3.11.0]: https://github.com/quay/quay/compare/v3.10.28...v3.11.0
+[v3.10.28]: https://github.com/quay/quay/compare/v3.10.27...v3.10.28
 [v3.10.27]: https://github.com/quay/quay/compare/v3.10.26...v3.10.27
 [v3.10.26]: https://github.com/quay/quay/compare/v3.10.25...v3.10.26
 [v3.10.25]: https://github.com/quay/quay/compare/v3.10.24...v3.10.25
@@ -6064,7 +6407,8 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 [v3.10.3]: https://github.com/quay/quay/compare/v3.10.2...v3.10.3
 [v3.10.2]: https://github.com/quay/quay/compare/v3.10.1...v3.10.2
 [v3.10.1]: https://github.com/quay/quay/compare/v3.10.0...v3.10.1
-[v3.10.0]: https://github.com/quay/quay/compare/v3.9.27...v3.10.0
+[v3.10.0]: https://github.com/quay/quay/compare/v3.9.28...v3.10.0
+[v3.9.28]: https://github.com/quay/quay/compare/v3.9.27...v3.9.28
 [v3.9.27]: https://github.com/quay/quay/compare/v3.9.26...v3.9.27
 [v3.9.26]: https://github.com/quay/quay/compare/v3.9.25...v3.9.26
 [v3.9.25]: https://github.com/quay/quay/compare/v3.9.24...v3.9.25
