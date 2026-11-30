@@ -154,6 +154,7 @@ FROM base AS final
 ARG x_version
 ARG y_version
 ARG z_version
+ENV QUAY_VERSION=${BUILD_VERSION:+v${BUILD_VERSION}}
 
 LABEL version="${x_version}.${y_version}.${z_version}"
 LABEL release="${x_version}.${y_version}"
