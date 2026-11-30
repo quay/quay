@@ -158,12 +158,14 @@ paragraphs. In particular, before naming a cause:
 
 - **Check dependency state.** Corroborate what the failure depends on from
   the same run — the runner image's baked Playwright/browser vs. the
-  lockfile, a dependency pod's health and API responses (e.g. Mailpit) — not
-  just the first failing symptom.
-- **Drill into a dominant span.** When one Jaeger span takes most of the
-  test's budget, read its `child_operations` and any lock waits (e.g. a
-  `GlobalLock` acquire in `data/model/storage.py`) before calling the cause
-  unverified.
+  lockfile, a dependency pod's health; for Mailpit, the `mailpit` records per
+  references/root-cause-analysis.md "Check Mailpit state for mail tests" —
+  not just the first failing symptom.
+- **Time the dominant request.** When one request takes most of the test's
+  budget, build its child-span timeline and check the Quay pod log for lock
+  timeouts, per references/root-cause-analysis.md "Time one slow request",
+  before calling the cause unverified. A gap in the timeline is unexplained
+  time, not proof of lock contention.
 - **Pin the input.** Establish whether the input (image, manifest, fixture
   data) was already pinned to a digest or otherwise immutable. When a retry
   changed environment (fresh repository, new namespace), confirm it carried

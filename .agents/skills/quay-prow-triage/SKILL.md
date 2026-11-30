@@ -143,7 +143,8 @@ download — compare the runner image's baked Playwright/browser version with
 the checkout's lockfile version, and check whether the browser was already
 cached and whether the job ran an install step, before blaming skew. A
 setup probe reporting a dependency down (e.g. Mailpit) — check that
-dependency's pod status and API responses before trusting a one-shot probe.
+dependency's pod status and API responses before trusting a one-shot probe
+(for Mailpit, debug-playwright-prow's `mailpit` records).
 
 **Permafail check before calling anything a flake or proposing a rerun:**
 take the job's 2-10 most recent completed runs, newest first, passes
