@@ -3,12 +3,45 @@
 [Red Hat Customer Portal](https://access.redhat.com/documentation/en-us/red_hat_quay/3.9/html/red_hat_quay_release_notes/index)
 
 
+<a name="v3.9.29"></a>
+## [v3.9.29] - 2026-11-27
+### [Redhat-3.9] NO-ISSUE: Chore(Deps)
+- [c876097ea](https://github.com/quay/quay/commit/c876097ea6c0039b53c38338f418a23a9db30132): refresh RPM lockfile ([#8174](https://github.com/quay/quay/issues/8174))
+### [Redhat-3.9] NO-ISSUE: Test(Registry)
+- [2eaf5115e](https://github.com/quay/quay/commit/2eaf5115e8c31ce0ccea66031c8df13311b0a4ce): import registry app in endpoint security tests ([#8085](https://github.com/quay/quay/issues/8085))
+### [Redhat-3.9] PROJQUAY-13608: Fix(Cve)
+- [5cc1da734](https://github.com/quay/quay/commit/5cc1da73480351ea3b1967c6da5ddc61d57e54f5): bump brace-expansion to 1.1.19 ([#8031](https://github.com/quay/quay/issues/8031))
+### [Redhat-3.9] PROJQUAY-13744: Fix(Cve): CVE-2026-110642
+- [786f71a65](https://github.com/quay/quay/commit/786f71a654d9ba0833a8c0bd05058156445724ac): Bump xhtml2pdf to 0.2.19 ([#7955](https://github.com/quay/quay/issues/7955))
+### [Redhat-3.9] PROJQUAY-14011: Fix(Cve): CVE-2026-114613
+- [9f67e34d3](https://github.com/quay/quay/commit/9f67e34d3aa67ad403ee0e0bb92e400cc15d66fd): Bump msgpack to 1.2.3 ([#7964](https://github.com/quay/quay/issues/7964))
+### [Redhat-3.9] PROJQUAY-14035: Fix(Cve): CVE-2026-114616
+- [f7199234c](https://github.com/quay/quay/commit/f7199234c3dcc4756655f237e90628c7abe782b1): Bump Authlib to 1.9.1 ([#7978](https://github.com/quay/quay/issues/7978))
+### [Redhat-3.9] PROJQUAY-14115: Fix(Cve)
+- [2febcc46e](https://github.com/quay/quay/commit/2febcc46e14ad04ea0abeaf2d4503bbb6547c36e): CVE-2026-119025 - bump open to 11.0.0 ([#8222](https://github.com/quay/quay/issues/8222))
+### [Redhat-3.9] PROJQUAY-14184: Fix(Cve): CVE-2026-119194
+- [ba55e3261](https://github.com/quay/quay/commit/ba55e3261cc0092b50a500b4d233370b3609418c): Bump pyasn1 to 0.6.5 ([#7988](https://github.com/quay/quay/issues/7988))
+### [Redhat-3.9] PROJQUAY-14241: Chore(Deps)
+- [5907a43e3](https://github.com/quay/quay/commit/5907a43e360a14aa9eca3bb3637e3c421b8c9054): update Python dependency pins ([#8040](https://github.com/quay/quay/issues/8040))
+### [Redhat-3.9] PROJQUAY-14310: Fix(Cve)
+- [97b60498c](https://github.com/quay/quay/commit/97b60498ca85a762d48fce491e2a3203eb4ddefe): bump azure-core to 1.38.0 ([#8103](https://github.com/quay/quay/issues/8103))
+### [Redhat-3.9] PROJQUAY-14412: Fix(Storage)
+- [2d6cf9115](https://github.com/quay/quay/commit/2d6cf9115a67038678655c322702f643ff437d94): disable default boto checksums for GCS ([#8115](https://github.com/quay/quay/issues/8115))
+### [Redhat-3.9] PROJQUAY-14594: Fix(Buildtrigger)
+- [5f33e225d](https://github.com/quay/quay/commit/5f33e225d94c53dda810e720949d2a8e4eecdf96): generate RSA 4096 SSH deploy keys ([#8211](https://github.com/quay/quay/issues/8211))
+
 <a name="v3.9.28"></a>
-## [v3.9.28] - 2026-11-03
+## [v3.9.28] - 2026-11-06
+### Fix
+- [f30824295](https://github.com/quay/quay/commit/f30824295a9221fbf9aa7270cef67d76a0eb6718): specify site packages path for extra CA certificates
+### NO-ISSUE: Fix(Keyserver)
+- [d495eaf78](https://github.com/quay/quay/commit/d495eaf7825b97a8d6a8844fef166a62f42ad49d): add validation to service key lifecycle operations
 ### [Redhat-3.9] PROJQUAY-13439: Fix(Deps)
 - [67eb09e53](https://github.com/quay/quay/commit/67eb09e53dc053ce226628bfbb755b0278c3e6a2): bump pypdf, urllib3 and other CVE pins ([#7620](https://github.com/quay/quay/issues/7620))
 ### [Redhat-3.9] PROJQUAY-13456: Fix(Cve)
 - [f2ecbe54f](https://github.com/quay/quay/commit/f2ecbe54fa0ba4601fc1ea7417e4739dcc4ba2e9): CVE-2026-101918 - PyJWT ([#7604](https://github.com/quay/quay/issues/7604))
+### [Redhat-3.9] PROJQUAY-13525: Fix(Cve)
+- [7d46a7364](https://github.com/quay/quay/commit/7d46a736491caa5ed7572dab5c40627eb68fdc59): bump proxy-addr to 2.0.8 ([#7940](https://github.com/quay/quay/issues/7940))
 ### [Redhat-3.9] PROJQUAY-13541: Fix(Deps)
 - [9b0f54e45](https://github.com/quay/quay/commit/9b0f54e459b3ee2866d824000b8b235a58af29a3): bump cryptography to 50.0.0 and pyOpenSSL to 26.4.0 ([#7634](https://github.com/quay/quay/issues/7634))
 ### [Redhat-3.9] PROJQUAY-13573: Fix(Deps)
@@ -19,6 +52,10 @@
 - [869c7aa75](https://github.com/quay/quay/commit/869c7aa757ded30a3f9bf107e2d5417e81bdfa5c): CVE-2026-112390 - bump pillow ([#7889](https://github.com/quay/quay/issues/7889))
 ### [Redhat-3.9] PROJQUAY-14104: Fix(Deps)
 - [0979d944c](https://github.com/quay/quay/commit/0979d944cc75219633d7840fb05cd76004f46d2b): bump oauthlib to v4.0.0 ([#7927](https://github.com/quay/quay/issues/7927))
+### Pull Requests
+- Merge pull request [#51](https://github.com/quay/quay/issues/51) from Marcusk19/rosella-redhat-3.9
+- Merge pull request [#34](https://github.com/quay/quay/issues/34) from Marcusk19/redhat-3.9-site-packages
+
 
 <a name="v3.9.27"></a>
 ## [v3.9.27] - 2026-09-30
@@ -1050,7 +1087,7 @@
 ### Dev
 - [d3cc640fe](https://github.com/quay/quay/commit/d3cc640fef64d673ae0c8ff9aef84aad13562c45): Update Clair for dev (PROJQUAY-4461) ([#1528](https://github.com/quay/quay/issues/1528))
 - [04af141a4](https://github.com/quay/quay/commit/04af141a49fa231157d91f20f04ab498e307228d): Add pre-commit script to run black (PROJQUAY-4039) ([#1432](https://github.com/quay/quay/issues/1432))
-### Doc 
+### Doc
 - [34cd7d091](https://github.com/quay/quay/commit/34cd7d09188cabe90af78ed6ef7b3cb048cfe309): update Instructions for Deploying on OpenShift ([#1537](https://github.com/quay/quay/issues/1537))
 ### Dockerfile
 - [f0f31e0b7](https://github.com/quay/quay/commit/f0f31e0b7a864c5322c6d7981d9f4afa4ad8e8e3): use nodejs ubi8 image to build frontends ([#1355](https://github.com/quay/quay/issues/1355))
@@ -1812,7 +1849,8 @@
 ### Release
 - [9dd55deed](https://github.com/quay/quay/commit/9dd55deed36c82b9499b3d230802e37e35b2cbc7): fixing Release action (PROJQUAY-1486)
 
-[Unreleased]: https://github.com/quay/quay/compare/v3.9.28...HEAD
+[Unreleased]: https://github.com/quay/quay/compare/v3.9.29...HEAD
+[v3.9.29]: https://github.com/quay/quay/compare/v3.9.28...v3.9.29
 [v3.9.28]: https://github.com/quay/quay/compare/v3.9.27...v3.9.28
 [v3.9.27]: https://github.com/quay/quay/compare/v3.9.26...v3.9.27
 [v3.9.26]: https://github.com/quay/quay/compare/v3.9.25...v3.9.26
