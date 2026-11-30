@@ -151,13 +151,10 @@ RUN rm -rf web/ config-tool/ node_modules/ .git \
 # containers are copied in.
 FROM base AS final
 
-ARG x_version
-ARG y_version
-ARG z_version
 ENV QUAY_VERSION=${BUILD_VERSION:+v${BUILD_VERSION}}
 
-LABEL version="${x_version}.${y_version}.${z_version}"
-LABEL release="${x_version}.${y_version}"
+LABEL version="${OS_GIT_MAJOR}.${OS_GIT_MINOR}.${OS_GIT_PATCH}"
+LABEL release="${OS_GIT_MAJOR}.${OS_GIT_MINOR}"
 LABEL com.redhat.component="quay-registry-container"
 LABEL name="quay/quay-rhel9"
 LABEL io.k8s.display-name="Red Hat Quay"
@@ -165,10 +162,10 @@ LABEL io.k8s.description="Red Hat Quay"
 LABEL io.openshift.tags="quay"
 LABEL summary="Red Hat Quay"
 LABEL description="Red Hat Quay"
-LABEL cpe="cpe:/a:redhat:quay:${x_version}.${y_version}::el9"
+LABEL cpe="cpe:/a:redhat:quay:${OS_GIT_MAJOR}.${OS_GIT_MINOR}::el9"
 LABEL vendor="Red Hat, Inc."
 LABEL distribution-scope="restricted"
-LABEL url="https://docs.redhat.com/en/documentation/red_hat_quay/${x_version}.${y_version}"
+LABEL url="https://docs.redhat.com/en/documentation/red_hat_quay/${OS_GIT_MAJOR}.${OS_GIT_MINOR}"
 LABEL maintainer="support@redhat.com"
 
 LABEL io.containers.capabilities="NET_BIND_SERVICE" \
