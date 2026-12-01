@@ -7,7 +7,7 @@ export default defineConfig({
   fullyParallel: true,
   workers: 2,
   timeout: 60000,
-  outputDir: '/private/tmp/quay-billing-prototype-results',
+  outputDir: '../test-results/billing-prototype',
   reporter: 'list',
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:9010',

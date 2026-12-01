@@ -12,7 +12,7 @@ export default defineConfig({
   testMatch: 'hosted-billing.spec.ts',
   workers: 1,
   timeout: 60000,
-  outputDir: '/private/tmp/quay-hosted-billing-results',
+  outputDir: '../test-results/hosted-billing',
   reporter: 'list',
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL || 'https://localhost:9010',
