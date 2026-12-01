@@ -18,8 +18,8 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Update the ART runtime base and public RPM lock context from the same UBI tag",
-      "managerFilePatterns": ["/^(Containerfile\\.art|rpms\\.in\\.yaml)$/"],
+      "description": "Update the ART runtime base image from the UBI tag",
+      "managerFilePatterns": ["/^Containerfile\\.art$/"],
       "matchStrings": [
         "(?:registry\\.redhat\\.io|registry\\.access\\.redhat\\.com)/ubi9/ubi-minimal:(?<currentValue>9\\.[0-9]+(?:-[0-9]+)?)"
       ],
@@ -47,12 +47,6 @@
   "postUpdateOptions": ["gomodTidy"],
   "timezone": "Etc/UTC",
   "updateNotScheduled": false,
-  "rpm-lockfile": {
-    "lockFileMaintenance": {
-      "description": "RPM lockfile refreshes follow the rpm-lockfile weekly window below. MintMaker's global lockFileMaintenance schedule is applied after packageRules, so it has to be set here.",
-      "schedule": ["* 2-8 * * 6"]
-    }
-  },
   "packageRules": [
     {
       "description": "Disable major version bumps for non-tekton managers",
@@ -93,7 +87,7 @@
       "automerge": true
     },
     {
-      "description": "Do not apply the ART runtime manager to master's standalone RPM lock context",
+      "description": "Do not apply the ART runtime manager on master",
       "matchManagers": ["custom.regex"],
       "matchBaseBranches": ["master"],
       "matchPackageNames": ["registry.access.redhat.com/ubi9/ubi-minimal"],
@@ -108,7 +102,7 @@
       "enabled": false
     },
     {
-      "description": "Update the ART runtime base and RPM lock context together, regenerate the lockfile, and follow the Thursday Docker schedule",
+      "description": "Update the ART runtime base on release branches and follow the Thursday Docker schedule",
       "matchManagers": ["custom.regex"],
       "matchBaseBranches": ["/^redhat-/"],
       "matchDatasources": ["docker"],
@@ -117,23 +111,12 @@
       "groupName": "Quay UBI runtime base image",
       "groupSlug": "quay-ubi-runtime",
       "schedule": ["* 2-8 * * 4"],
-      "automerge": true,
-      "postUpgradeTasks": {
-        "commands": ["rpm-lockfile-prototype rpms.in.yaml"],
-        "fileFilters": ["rpms.lock.yaml"],
-        "executionMode": "branch"
-      }
+      "automerge": true
     },
     {
       "description": "Tekton: Friday 02:00-08:59 UTC. No groupName here: MintMaker's global config already groups the tekton-catalog references into one PR per base branch.",
       "matchManagers": ["tekton"],
       "schedule": ["* 2-8 * * 5"],
-      "automerge": true
-    },
-    {
-      "description": "RPM lockfile: Saturday 02:00-08:59 UTC (see rpm-lockfile.lockFileMaintenance above). A lockfile refresh is already one PR per base branch.",
-      "matchManagers": ["rpm-lockfile"],
-      "schedule": ["* 2-8 * * 6"],
       "automerge": true
     }
   ],
