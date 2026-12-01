@@ -14,6 +14,7 @@ from notifications.notificationmethod import (
     QuayNotificationMethod,
     SlackMethod,
     WebhookMethod,
+    _url_for_log,
 )
 from test.fixtures import *
 
@@ -316,6 +317,94 @@ def test_validate_webhook_extra_hostname_blacklist(initialized_db):
                 "devtable",
                 "simple",
             )
+
+
+def test_validate_webhook_extra_hostname_blacklist_percent_encoded(initialized_db):
+    """Percent-encoded host labels must not bypass WEBHOOK_HOSTNAME_BLACKLIST."""
+    method = WebhookMethod()
+    with patch.dict(
+        "notifications.notificationmethod.app.config",
+        {"WEBHOOK_HOSTNAME_BLACKLIST": ["evil.example.com"]},
+    ):
+        with patch("util.security.ssrf._getaddrinfo", return_value=_PUBLIC_DNS):
+            assert_validated(
+                method,
+                {"url": "https://%65vil.example.com/hook"},
+                "Invalid webhook URL",
+                "devtable",
+                "simple",
+            )
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("https://user:pass@hooks.example.com/secret/token", "https://hooks.example.com/<redacted>"),
+        (
+            "https://hooks.slack.com/services/T00/B00/secret",
+            "https://hooks.slack.com/<redacted>",
+        ),
+        ("http://example.com:8080/path?key=1", "http://example.com:8080/<redacted>"),
+        ("", ""),
+    ],
+)
+def test_url_for_log_redacts_secrets(url, expected):
+    assert _url_for_log(url) == expected
+
+
+def test_perform_webhook_logs_redacted_url_on_validation_failure(initialized_db, caplog):
+    repository = Repository("buynlarge", "orgrepo")
+    secret_url = "https://user:pass@10.0.0.1/hooks/secret-token"
+    notification = Notification(
+        uuid="fake",
+        event_name="repo_push",
+        method_name=WebhookMethod.method_name(),
+        event_config_dict={},
+        method_config_dict={"url": secret_url},
+        repository=repository,
+    )
+    event_handler = NotificationEvent.get_event("repo_push")
+    sample_data = event_handler.get_sample_data(repository.namespace_name, repository.name, {})
+
+    with caplog.at_level("ERROR"):
+        with pytest.raises(NotificationMethodPerformException):
+            WebhookMethod().perform(
+                notification, event_handler, {"event_data": sample_data, "performer_data": {}}
+            )
+
+    joined = "\n".join(record.getMessage() for record in caplog.records)
+    assert "user:pass" not in joined
+    assert "secret-token" not in joined
+    assert "https://10.0.0.1/<redacted>" in joined
+
+
+def test_perform_slack_non_2xx_error_redacts_url(initialized_db):
+    repository = Repository("buynlarge", "orgrepo")
+    secret_url = "https://hooks.slack.com/services/T00/B00/secret-token"
+    notification = Notification(
+        uuid="fake",
+        event_name="repo_push",
+        method_name=SlackMethod.method_name(),
+        event_config_dict={},
+        method_config_dict={"url": secret_url},
+        repository=repository,
+    )
+    event_handler = NotificationEvent.get_event("repo_push")
+    sample_data = event_handler.get_sample_data(repository.namespace_name, repository.name, {})
+
+    mock_resp = Mock()
+    mock_resp.status_code = 500
+    mock_resp.content = b"fail"
+
+    with patch("util.security.ssrf._getaddrinfo", return_value=_PUBLIC_DNS):
+        with patch("notifications.notificationmethod.requests.post", return_value=mock_resp):
+            with pytest.raises(NotificationMethodPerformException) as exc:
+                SlackMethod().perform(
+                    notification, event_handler, {"event_data": sample_data, "performer_data": {}}
+                )
+
+    assert "secret-token" not in str(exc.value)
+    assert "https://hooks.slack.com/<redacted>" in str(exc.value)
 
 
 def test_validate_webhook_passes_environment_proxy_config(initialized_db):
