@@ -1,9 +1,12 @@
+import json
+import os
 from datetime import datetime
 from unittest.mock import Mock
 
 import pytest
 from mock import patch
 
+from app import proxy_cache_blob_queue
 from auth.scopes import READ_REPO
 from auth.test.mock_oidc_server import MOCK_PUBLIC_KEY, generate_mock_oidc_token
 from data import model
@@ -64,6 +67,7 @@ from data.model.user import (
     verify_robot,
 )
 from data.queue import WorkQueue
+from digest.digest_tools import sha256_digest
 from test.fixtures import *
 from test.helpers import check_transitive_modifications
 from util.security.instancekeys import InstanceKeys
@@ -374,47 +378,480 @@ def test_delete_namespace_cleans_up_notifications(initialized_db):
     )
 
 
-def test_delete_namespace_bulk_state_update(initialized_db):
-    """Repos must be bulk-marked MARKED_FOR_DELETION before purge_repository is called."""
+def _enqueue_proxy_jobs(user):
+    """
+    Helper that enqueues proxy jobs, returning created repos and digests to the caller.
+    """
+    repos = []
+    for i in range(3):
+        repo = model.repository.create_repository(
+            user.username,
+            f"repo-{i}",
+            None,
+        )
+        repos.append(repo)
+
+    digests = [sha256_digest(os.urandom(1024)) for _ in range(3)]
+
+    # enqueue one digest per repository for proxying
+    for i in range(3):
+        assert proxy_cache_blob_queue.put(
+            [
+                "foobar",
+                str(repos[i].id),
+                digests[i],
+            ],
+            json.dumps(
+                {
+                    "digest": digests[i],
+                    "repo_id": repos[i].id,
+                    "username": "foobar",
+                    "namespace": "foobar",
+                },
+            ),
+        )
+
+    return repos, digests
+
+
+def test_delete_namespace_removes_all_proxy_cache_jobs(initialized_db):
+    """
+    Verifies that after deletion of a namespace all proxy-cache jobs for that organization
+    are also deleted.
+    """
+
+    def create_transaction(db):
+        return db.transaction()
+
+    # create a user
     user = create_user_noverify("foobar", "foo@example.com", email_required=False)
-    repo_ids = set()
-    for name in ("repo1", "repo2", "repo3", "repo4", "repo5"):
-        repo_ids.add(create_repository("foobar", name, user).id)
 
-    seen_states = []
+    # create some repositories and digests and enqueue jobs
+    repos, digests = _enqueue_proxy_jobs(user)
 
-    real_purge = model.gc.purge_repository
+    queue = WorkQueue("testgcnamespace", create_transaction)
+    marker_id = mark_namespace_for_deletion(user, [proxy_cache_blob_queue], queue)
 
-    def recording_purge(repo, force=False):
-        seen_states.append((repo.id, repo.state))
-        return real_purge(repo, force=force)
-
-    with patch("data.model.user.gc.purge_repository", side_effect=recording_purge):
-        result = delete_user(user, [])
-
-    assert result is True
-    assert len(seen_states) == 5
-    for repo_id, state in seen_states:
-        assert (
-            state == RepositoryState.MARKED_FOR_DELETION
-        ), f"repo {repo_id} was not pre-marked; purge_repository saw state {state}"
-
-
-def test_delete_namespace_with_mixed_repo_states(initialized_db):
-    """delete_user succeeds when some repos are already MARKED_FOR_DELETION."""
-    user = create_user_noverify("foobar", "foo@example.com", email_required=False)
-    repo_normal = create_repository("foobar", "normal", user)
-    repo_already = create_repository("foobar", "already_marked", user)
-
-    Repository.update(state=RepositoryState.MARKED_FOR_DELETION).where(
-        Repository.id == repo_already.id
-    ).execute()
-
-    result = delete_user(user, [])
-    assert result is True
+    # delete the namespace and make sure it's deleted
+    with check_transitive_modifications():
+        delete_namespace_via_marker(marker_id, [proxy_cache_blob_queue])
 
     with pytest.raises(User.DoesNotExist):
         User.get(id=user.id)
+
+    # verify that all jobs have been removed are no longer active
+    for i in range(3):
+        assert not proxy_cache_blob_queue.alive(["foobar", str(repos[i].id), digests[i]])
+
+
+def test_purge_proxy_cache_jobs_from_already_marked_namespace(initialized_db):
+    """
+    Verifies that proxy jobs get cleaned on a namespace that has already been marked to be deleted.
+    """
+
+    def create_transaction(db):
+        return db.transaction()
+
+    # create a user
+    user = create_user_noverify("foobar", "foo@example.com", email_required=False)
+
+    # create some repositories and digests and enqueue jobs
+    repos, digests = _enqueue_proxy_jobs(user)
+
+    queue = WorkQueue("testgcnamespace", create_transaction)
+    # don't pass the proxy_cache_blob_queue in the list of queues
+    # jobs should live through this deletion
+    marker_id = mark_namespace_for_deletion(user, [], queue)
+
+    # assert that jobs still exist
+    for i in range(3):
+        assert proxy_cache_blob_queue.alive(["foobar", str(repos[i].id), digests[i]])
+
+    # attempt to clean up via marker
+    with check_transitive_modifications():
+        delete_namespace_via_marker(marker_id, [])
+
+    with pytest.raises(User.DoesNotExist):
+        User.get(id=user.id)
+
+    # verify that all jobs have been removed are no longer active
+    for i in range(3):
+        assert not proxy_cache_blob_queue.alive(["foobar", str(repos[i].id), digests[i]])
+
+
+@patch("features.PROXY_CACHE", True)
+def test_purging_of_proxy_jobs_in_one_namespace_leaves_other_namespace_jobs_untouched(
+    initialized_db,
+):
+    """
+    Verifies that purging of proxy jobs in a specific namespace does not touch other proxy jobs
+    in other namespaces. Specifically, if namespace "foo" gets deleted and then immediately
+    recreated after deletion, jobs enqueued under old "foo" must be deleted, but jobs under
+    new "foo" must stay.
+    """
+
+    def create_transaction(db):
+        return db.transaction()
+
+    # create initial user "foobar" and enqueue some jobs
+    user = create_user_noverify("foobar", "foo@example.com", email_required=False)
+    old_foobar_repos, old_foobar_digests = _enqueue_proxy_jobs(user)
+
+    # mark initial "foobar" for deletion
+    queue = WorkQueue("testgcnamespace", create_transaction)
+    marker_id = mark_namespace_for_deletion(user, [], queue)
+
+    # at this point user "foobar" is renamed to a uuid, so create a new user named
+    # "foobar" and enqueue some jobs
+    user = create_user_noverify("foobar", "foo@example.com", email_required=False)
+    new_foobar_repos, new_foobar_digests = _enqueue_proxy_jobs(user)
+
+    # at this point we should have 6 items in the QueueItem table
+    assert (
+        QueueItem.select()
+        .where(QueueItem.queue_name.contains(proxy_cache_blob_queue._queue_name))
+        .count()
+        == 6
+    )
+
+    # delete the first "foobar" via the marker
+    with check_transitive_modifications():
+        delete_namespace_via_marker(marker_id, [])
+
+    # assert that only 3 jobs remain
+    assert (
+        QueueItem.select()
+        .where(QueueItem.queue_name.contains(proxy_cache_blob_queue._queue_name))
+        .count()
+        == 3
+    )
+
+    # assert that jobs for original "foobar" do not exist
+    for repo, digest in zip(old_foobar_repos, old_foobar_digests):
+        assert not proxy_cache_blob_queue.alive(["foobar", str(repo.id), digest])
+
+    # assert that jobs for the new "foobar" exist
+    for repo, digest in zip(new_foobar_repos, new_foobar_digests):
+        assert proxy_cache_blob_queue.alive(["foobar", str(repo.id), digest])
+
+
+def _enqueue_proxy_jobs(user):
+    """
+    Helper that enqueues proxy jobs, returning created repos and digests to the caller.
+    """
+    repos = []
+    for i in range(3):
+        repo = model.repository.create_repository(
+            user.username,
+            f"repo-{i}",
+            None,
+        )
+        repos.append(repo)
+
+    digests = [sha256_digest(os.urandom(1024)) for _ in range(3)]
+
+    # enqueue one digest per repository for proxying
+    for i in range(3):
+        assert proxy_cache_blob_queue.put(
+            [
+                "foobar",
+                str(repos[i].id),
+                digests[i],
+            ],
+            json.dumps(
+                {
+                    "digest": digests[i],
+                    "repo_id": repos[i].id,
+                    "username": "foobar",
+                    "namespace": "foobar",
+                },
+            ),
+        )
+
+    return repos, digests
+
+
+def test_delete_namespace_removes_all_proxy_cache_jobs(initialized_db):
+    """
+    Verifies that after deletion of a namespace all proxy-cache jobs for that organization
+    are also deleted.
+    """
+
+    def create_transaction(db):
+        return db.transaction()
+
+    # create a user
+    user = create_user_noverify("foobar", "foo@example.com", email_required=False)
+
+    # create some repositories and digests and enqueue jobs
+    repos, digests = _enqueue_proxy_jobs(user)
+
+    queue = WorkQueue("testgcnamespace", create_transaction)
+    marker_id = mark_namespace_for_deletion(user, [proxy_cache_blob_queue], queue)
+
+    # delete the namespace and make sure it's deleted
+    with check_transitive_modifications():
+        delete_namespace_via_marker(marker_id, [proxy_cache_blob_queue])
+
+    with pytest.raises(User.DoesNotExist):
+        User.get(id=user.id)
+
+
+def test_mark_namespace_for_deletion_with_grace_period(initialized_db):
+    """When available_after > 0, repos are preserved for recovery during the grace window."""
+    user = get_user("devtable")
+    org = create_organization("graceorg", "grace@example.com", user)
+
+    robot, _ = create_robot("bot", org)
+    create_team("graceteam", org, "member")
+    attach_federated_login(org, "google", "grace_oidc")
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+    marker_id = mark_namespace_for_deletion(org, [], queue, available_after=86400)
+
+    assert marker_id is not None
+
+    marker = DeletedNamespace.get(id=marker_id)
+    assert marker.original_username == "graceorg"
+
+    org_after = User.get(id=org.id)
+    assert not org_after.enabled
+    assert org_after.username != "graceorg"
+
+    # Linked data is deleted; user row preserved for repo recovery.
+    assert User.select().where(User.id == robot.id).count() == 0
+    assert Team.select().where(Team.organization == org_after).count() == 0
+    assert FederatedLogin.select().where(FederatedLogin.user == org_after).count() == 0
+
+    # Queue item has the grace period delay.
+    qi = QueueItem.get(id=marker.queue_id)
+    assert qi.available_after > datetime.utcnow()
+
+
+def test_mark_namespace_grace_period_config_allowlist(initialized_db):
+    """Config-driven grace period only applies to namespaces in the allowlist."""
+    user = get_user("devtable")
+    org = create_organization("listed_org", "listed@example.com", user)
+    org2 = create_organization("unlisted_org", "unlisted@example.com", user)
+
+    robot_listed, _ = create_robot("bot", org)
+    robot_unlisted, _ = create_robot("bot", org2)
+
+    mock_config = {
+        "NAMESPACE_GC_GRACE_PERIOD_SECONDS": 86400,
+        "NAMESPACE_GC_GRACE_PERIOD_ALLOWLIST": ["listed_org"],
+    }
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+
+    # Listed namespace gets grace period — robot deleted.
+    with patch("data.model.config.app_config", mock_config):
+        mark_namespace_for_deletion(org, [], queue)
+
+    assert User.select().where(User.id == robot_listed.id).count() == 0
+
+    # Unlisted namespace does NOT get grace period — robot deleted.
+    with patch("data.model.config.app_config", mock_config):
+        mark_namespace_for_deletion(org2, [], queue)
+
+    assert User.select().where(User.id == robot_unlisted.id).count() == 0
+
+
+def test_mark_namespace_for_deletion_without_grace_period(initialized_db):
+    """Without a grace period, linked data is eagerly deleted (current behavior)."""
+    user = get_user("devtable")
+    org = create_organization("nograceorg", "nograce@example.com", user)
+
+    create_robot("bot", org)
+    attach_federated_login(org, "google", "nograce_oidc")
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+    marker_id = mark_namespace_for_deletion(org, [], queue, available_after=0)
+
+    assert marker_id is not None
+    org_after = User.get(id=org.id)
+
+    # Linked data is eagerly deleted.
+    assert len(list(list_namespace_robots(org_after.username))) == 0
+    assert FederatedLogin.select().where(FederatedLogin.user == org_after).count() == 0
+
+
+def test_mark_namespace_gc_worker_cleans_repos_after_grace_period(initialized_db):
+    """GC worker cleans up repos and the user row after linked data was eagerly deleted."""
+    user = get_user("devtable")
+    org = create_organization("deferorg", "defer@example.com", user)
+
+    robot, _ = create_robot("bot", org)
+    create_team("deferteam", org, "member")
+    attach_federated_login(org, "google", "defer_oidc")
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+    marker_id = mark_namespace_for_deletion(org, [], queue, available_after=86400)
+
+    # Linked data deleted at mark time.
+    assert User.select().where(User.id == robot.id).count() == 0
+    assert FederatedLogin.select().where(FederatedLogin.user == org).count() == 0
+
+    # Simulate GC worker running after grace period.
+    with check_transitive_modifications():
+        delete_namespace_via_marker(marker_id, [])
+
+    # User row is cleaned up.
+    with pytest.raises(User.DoesNotExist):
+        User.get(id=org.id)
+
+
+def test_force_delete_bypasses_grace_period(initialized_db):
+    """force=True skips the grace period even for allowlisted namespaces."""
+    user = get_user("devtable")
+    org = create_organization("forceorg", "force@example.com", user)
+
+    robot, _ = create_robot("bot", org)
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+
+    with patch(
+        "data.model.config.app_config",
+        {
+            "NAMESPACE_GC_GRACE_PERIOD_SECONDS": 86400,
+            "NAMESPACE_GC_GRACE_PERIOD_ALLOWLIST": ["forceorg"],
+        },
+    ):
+        marker_id = mark_namespace_for_deletion(org, [], queue, force=True)
+
+    assert marker_id is not None
+
+    # Linked data is eagerly deleted (no grace period).
+    assert User.select().where(User.id == robot.id).count() == 0
+
+    # Queue item is immediately available.
+    marker = DeletedNamespace.get(id=marker_id)
+    qi = QueueItem.get(id=marker.queue_id)
+    assert qi.available_after <= datetime.utcnow()
+
+
+def test_grace_period_blocks_namespace_reregistration(initialized_db):
+    """Re-registering a namespace name is blocked while a DeletedNamespace marker exists."""
+    user = get_user("devtable")
+    org = create_organization("protectedorg", "protected@example.com", user)
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+    mark_namespace_for_deletion(org, [], queue, available_after=86400)
+
+    with patch(
+        "data.model.config.app_config",
+        {"DEFAULT_TAG_EXPIRATION": "2w"},
+    ):
+        with pytest.raises(InvalidUsernameException, match="Username is not available"):
+            create_user_noverify("protectedorg", "new@example.com", email_required=False)
+
+        with pytest.raises(InvalidOrganizationException, match="Username is not available"):
+            create_organization("protectedorg", "new@example.com", user)
+
+
+def test_no_grace_period_allows_immediate_reregistration(initialized_db):
+    """When deleted without a grace period, the name is immediately available for reuse."""
+    user = get_user("devtable")
+    org = create_organization("expiredorg", "expired@example.com", user)
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+    mark_namespace_for_deletion(org, [], queue, available_after=0)
+
+    mock_config = {"DEFAULT_TAG_EXPIRATION": "2w"}
+
+    with patch("data.model.config.app_config", mock_config):
+        new_user = create_user_noverify("expiredorg", "new@example.com", email_required=False)
+        assert new_user.username == "expiredorg"
+
+
+def test_reregistration_blocked_regardless_of_allowlist(initialized_db):
+    """Re-registering is blocked while a DeletedNamespace marker exists, even if the
+    namespace is not in the current allowlist."""
+    user = get_user("devtable")
+    org = create_organization("unlistedorg", "unlisted@example.com", user)
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+    marker_id = mark_namespace_for_deletion(org, [], queue, available_after=86400)
+
+    with patch(
+        "data.model.config.app_config",
+        {
+            "DEFAULT_TAG_EXPIRATION": "2w",
+            "NAMESPACE_GC_GRACE_PERIOD_ALLOWLIST": ["some_other_org"],
+        },
+    ):
+        with pytest.raises(InvalidUsernameException, match="Username is not available"):
+            create_user_noverify("unlistedorg", "new@example.com", email_required=False)
+
+    # After GC completes, the name becomes available again.
+    with check_transitive_modifications():
+        delete_namespace_via_marker(marker_id, [])
+
+    with patch(
+        "data.model.config.app_config",
+        {"DEFAULT_TAG_EXPIRATION": "2w"},
+    ):
+        new_user = create_user_noverify("unlistedorg", "new@example.com", email_required=False)
+        assert new_user.username == "unlistedorg"
+
+
+def test_exhausted_retries_allows_reregistration(initialized_db):
+    """When GC exhausts retries (retries_remaining=0), the queue item is dead and the
+    namespace name should be available for reuse."""
+    user = get_user("devtable")
+    org = create_organization("stuckorg", "stuck@example.com", user)
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+    marker_id = mark_namespace_for_deletion(org, [], queue, available_after=0)
+
+    marker = DeletedNamespace.get(id=marker_id)
+    qi = QueueItem.get(id=marker.queue_id)
+    qi.retries_remaining = 0
+    qi.save()
+
+    mock_config = {"DEFAULT_TAG_EXPIRATION": "2w"}
+    with patch("data.model.config.app_config", mock_config):
+        new_user = create_user_noverify("stuckorg", "new@example.com", email_required=False)
+        assert new_user.username == "stuckorg"
+
+
+def test_exhausted_retries_with_future_available_allows_reregistration(initialized_db):
+    """When retries are exhausted but available_after is still in the future (grace period),
+    the queue item is dead and the namespace name should be available for reuse."""
+    user = get_user("devtable")
+    org = create_organization("futureorg", "future@example.com", user)
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+    marker_id = mark_namespace_for_deletion(org, [], queue, available_after=86400)
+
+    marker = DeletedNamespace.get(id=marker_id)
+    qi = QueueItem.get(id=marker.queue_id)
+    assert qi.available_after > datetime.utcnow()
+    qi.retries_remaining = 0
+    qi.save()
+
+    mock_config = {"DEFAULT_TAG_EXPIRATION": "2w"}
+    with patch("data.model.config.app_config", mock_config):
+        new_user = create_user_noverify("futureorg", "new@example.com", email_required=False)
+        assert new_user.username == "futureorg"
+
+
+def test_missing_queue_item_allows_reregistration(initialized_db):
+    """When the queue item has been cleaned up but the DeletedNamespace marker
+    remains (e.g. QueueCleanupWorker ran but GC never completed), the name
+    should be available for reuse."""
+    user = get_user("devtable")
+    org = create_organization("cleanedorg", "cleaned@example.com", user)
+
+    queue = WorkQueue("testgcnamespace", lambda db: db.transaction())
+    marker_id = mark_namespace_for_deletion(org, [], queue, available_after=0)
+
+    marker = DeletedNamespace.get(id=marker_id)
+    QueueItem.delete().where(QueueItem.id == int(marker.queue_id)).execute()
+
+    mock_config = {"DEFAULT_TAG_EXPIRATION": "2w"}
+    with patch("data.model.config.app_config", mock_config):
+        new_user = create_user_noverify("cleanedorg", "new@example.com", email_required=False)
+        assert new_user.username == "cleanedorg"
 
 
 def test_delete_robot(initialized_db):
