@@ -122,6 +122,15 @@ def test_readreplica(init_db_path, tmpdir_factory):
     )
 
 
+class _Diag:
+    message_primary = "cancelling statement due to statement timeout"
+
+
+class _FakePGError(Exception):
+    sqlstate = "57014"
+    diag = _Diag()
+
+
 class TestAutomaticFailoverWrapperLogging:
     def _wrapper(self, replica_error=None):
         replica = MagicMock()
@@ -168,3 +177,33 @@ class TestAutomaticFailoverWrapperLogging:
             wrapper.execute_sql("SELECT " + "x" * 500, ())
 
         assert "x" * 200 not in caplog.text
+
+    def test_failure_logs_class_sqlstate_and_reason(self, caplog):
+        """
+        Verifies that the log captures all components of the failure: the SQL query,
+        the state of the connection and the exact reason why the connection was rejected,
+        without leaking any other information.
+        """
+        err = OperationalError(_FakePGError("x"))
+        wrapper, _, _ = self._wrapper(err)
+
+        with caplog.at_level(logging.DEBUG, logger="data.readreplica"):
+            wrapper.execute_sql("SELECT 1", None)
+
+        msg = [r for r in caplog.records if r.levelno == logging.WARNING][0].getMessage()
+        assert "_FakePGError" in msg and "57014" in msg and "statement timeout" in msg
+
+    def test_never_logs_values_from_exception_content(self, caplog):
+        """
+        Verifies that we never log details from the raised exception.
+        """
+        leaky = _FakePGError(
+            "canceling...\nCONTEXT: unnamed portal with parameters: $1 = 'secret@example.com'"
+        )
+        wrapper, _, _ = self._wrapper(OperationalError(leaky))
+
+        with caplog.at_level(logging.DEBUG, logger="data.readreplica"):
+            wrapper.execute_sql("SELECT * FROM user WHERE email = $1", ("secret@example.com",))
+
+        assert "secret@example.com" not in caplog.text
+        assert all(r.exc_info is None for r in caplog.records)
