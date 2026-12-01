@@ -339,7 +339,10 @@ def test_validate_webhook_extra_hostname_blacklist_percent_encoded(initialized_d
 @pytest.mark.parametrize(
     "url, expected",
     [
-        ("https://user:pass@hooks.example.com/secret/token", "https://hooks.example.com/<redacted>"),
+        (
+            "https://user:pass@hooks.example.com/secret/token",
+            "https://hooks.example.com/<redacted>",
+        ),
         (
             "https://hooks.slack.com/services/T00/B00/secret",
             "https://hooks.slack.com/<redacted>",
