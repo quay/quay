@@ -15,6 +15,8 @@
 #      For that path this image also ships git + the registry CLIs
 #      (skopeo / crane / regctl / oras) that the @container / cli-interop specs
 #      drive, and installs browsers to a shared /opt/playwright usable by any UID.
+#      CI may build this FROM a tools image that already carries those RPMs and
+#      CLIs; the install steps below skip whatever is already present.
 
 FROM registry.access.redhat.com/ubi9/nodejs-22-minimal:latest
 
@@ -26,10 +28,7 @@ USER root
 # Scope to the freely-accessible ubi-9 repos so the build works on any host: on a
 # subscribed RHEL host, buildah/podman auto-inject the entitled `rhel-9-*` repos,
 # which 403 without a valid entitlement cert. UBI content needs no entitlement.
-RUN microdnf install -y --setopt=install_weak_deps=0 --nodocs \
-    --disablerepo='*' \
-    --enablerepo='ubi-9-baseos-rpms' \
-    --enablerepo='ubi-9-appstream-rpms' \
+RUN pkgs=" \
     nss \
     nspr \
     atk \
@@ -56,16 +55,35 @@ RUN microdnf install -y --setopt=install_weak_deps=0 --nodocs \
     git \
     tar \
     gzip \
-    && microdnf clean all
+    " && \
+    if rpm -q $pkgs > /dev/null; then echo "RPMs already installed, skipping"; else \
+      microdnf install -y --setopt=install_weak_deps=0 --nodocs \
+        --disablerepo='*' \
+        --enablerepo='ubi-9-baseos-rpms' \
+        --enablerepo='ubi-9-appstream-rpms' \
+        $pkgs \
+      && microdnf clean all; \
+    fi
 
 # Registry CLIs for the @container / cli-interop Playwright specs.
 #   oras: used by the referrer/artifact specs (incl. upgrade referrer-persistence)
-RUN curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v0.20.2/go-containerregistry_Linux_x86_64.tar.gz" \
-      | tar -xzf - -C /usr/local/bin crane && \
-    curl -fsSL -o /usr/local/bin/regctl "https://github.com/regclient/regclient/releases/download/v0.7.1/regctl-linux-amd64" && \
-    curl -fsSL "https://github.com/oras-project/oras/releases/download/v1.2.2/oras_1.2.2_linux_amd64.tar.gz" \
-      | tar -xzf - -C /usr/local/bin oras && \
-    chmod +x /usr/local/bin/crane /usr/local/bin/regctl /usr/local/bin/oras
+RUN if ! command -v crane > /dev/null; then \
+      curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v0.20.2/go-containerregistry_Linux_x86_64.tar.gz" \
+        | tar -xzf - -C /usr/local/bin crane && \
+      chmod +x /usr/local/bin/crane; \
+    else echo "crane already installed, skipping"; \
+    fi && \
+    if ! command -v regctl > /dev/null; then \
+      curl -fsSL -o /usr/local/bin/regctl "https://github.com/regclient/regclient/releases/download/v0.7.1/regctl-linux-amd64" && \
+      chmod +x /usr/local/bin/regctl; \
+    else echo "regctl already installed, skipping"; \
+    fi && \
+    if ! command -v oras > /dev/null; then \
+      curl -fsSL "https://github.com/oras-project/oras/releases/download/v1.2.2/oras_1.2.2_linux_amd64.tar.gz" \
+        | tar -xzf - -C /usr/local/bin oras && \
+      chmod +x /usr/local/bin/oras; \
+    else echo "oras already installed, skipping"; \
+    fi
 
 WORKDIR /app
 
