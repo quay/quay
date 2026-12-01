@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 import requests
 from flask_mail import Message
+from requests import Request
 
 import features
 from app import OVERRIDE_CONFIG_DIRECTORY, app, mail
@@ -49,6 +50,28 @@ def _ssl_cert():
     return None
 
 
+def _url_for_log(url):
+    """
+    Return a URL safe for logs/error messages.
+
+    Strips userinfo and redacts path/query/fragment so webhook tokens and
+    embedded credentials are not written in clear text.
+    """
+    if not url:
+        return url
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        if not host:
+            return "<redacted>"
+        if parsed.port is not None:
+            host = f"{host}:{parsed.port}"
+        scheme = parsed.scheme or "https"
+        return f"{scheme}://{host}/<redacted>"
+    except Exception:
+        return "<redacted>"
+
+
 def _validate_outbound_notification_url(url):
     """
     Validate a user-supplied notification callback URL against SSRF rules.
@@ -66,7 +89,13 @@ def _validate_outbound_notification_url(url):
         proxy_config=get_environment_proxy_config(),
     )
 
-    hostname = (urlparse(url).hostname or "").lower()
+    # Match requests' authority normalization (e.g. %65vil.domain -> evil.domain)
+    # so percent-encoding cannot bypass WEBHOOK_HOSTNAME_BLACKLIST.
+    try:
+        prepared_url = Request("GET", url).prepare().url
+    except Exception:
+        prepared_url = None
+    hostname = (urlparse(prepared_url or url).hostname or "").lower()
     extra_blocked = {
         entry.lower() for entry in (app.config.get("WEBHOOK_HOSTNAME_BLACKLIST") or []) if entry
     }
@@ -285,7 +314,7 @@ class WebhookMethod(NotificationMethod):
         try:
             _validate_outbound_notification_url(url)
         except ValueError:
-            logger.error("Invalid webhook URL: %s", url)
+            logger.error("Invalid webhook URL: %s", _url_for_log(url))
             raise NotificationMethodPerformException("Invalid webhook URL")
 
         payload = notification_data["event_data"]
@@ -312,7 +341,10 @@ class WebhookMethod(NotificationMethod):
                 allow_redirects=False,
             )
             if resp.status_code // 100 != 2:
-                error_message = "%s response for webhook to url: %s" % (resp.status_code, url)
+                error_message = "%s response for webhook to url: %s" % (
+                    resp.status_code,
+                    _url_for_log(url),
+                )
                 logger.error(error_message)
                 logger.error(resp.content)
                 raise NotificationMethodPerformException(error_message)
@@ -542,7 +574,7 @@ class SlackMethod(NotificationMethod):
         try:
             _validate_outbound_notification_url(url)
         except ValueError:
-            logger.error("Invalid Slack callback URL: %s", url)
+            logger.error("Invalid Slack callback URL: %s", _url_for_log(url))
             raise NotificationMethodPerformException("Invalid Slack Callback URL")
 
         owner = model.user.get_user_or_org(notification_obj.repository.namespace_name)
@@ -587,7 +619,10 @@ class SlackMethod(NotificationMethod):
                 allow_redirects=False,
             )
             if resp.status_code // 100 != 2:
-                error_message = "%s response for Slack to url: %s" % (resp.status_code, url)
+                error_message = "%s response for Slack to url: %s" % (
+                    resp.status_code,
+                    _url_for_log(url),
+                )
                 logger.error(error_message)
                 logger.error(resp.content)
                 raise NotificationMethodPerformException(error_message)
