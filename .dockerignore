@@ -4,7 +4,8 @@ conf/stack/**
 conf/stack/config.yaml
 config.yaml
 screenshots
-tools
+tools/*
+!tools/generatekeypair.py
 test/data/registry
 venv
 .venv
