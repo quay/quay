@@ -72,13 +72,17 @@ class AutomaticFailoverWrapper(object):
         try:
             logger.debug("Using read replica %s for query: %.200s", self._replica_label(), sql)
             return self._primary_db.execute_sql(sql, params)
-        except OperationalError:
+        except OperationalError as ex:
             if self._fallback_db is not None:
+                original = getattr(ex, "orig", None) or ex
+                diag = getattr(original, "diag", None)
                 logger.warning(
-                    "Read replica %s failed, retrying query on the primary: %.200s",
+                    "Read replica %s failed (%s, sqlstate=%s, reason=%s), retrying query on the primary: %.200s",
                     self._replica_label(),
+                    type(original).__name__,
+                    getattr(original, "sqlstate", None),
+                    getattr(diag, "message_primary", None),
                     sql,
-                    exc_info=True,
                 )
                 try:
                     return self._fallback_db.execute_sql(sql, params)
