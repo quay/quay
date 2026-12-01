@@ -174,8 +174,9 @@ class OIDCLoginService(OAuthService):
 
     def requires_group_claim(self, app_config) -> bool:
         """Returns whether an enabled OIDC synchronization feature needs group claims."""
-        team_sync_enabled = app_config.get("FEATURE_TEAM_SYNCING", False)
-        superuser_group_sync_enabled = app_config.get("AUTHENTICATION_TYPE") == "OIDC" and (
+        oidc_auth_enabled = app_config.get("AUTHENTICATION_TYPE") == "OIDC"
+        team_sync_enabled = oidc_auth_enabled and app_config.get("FEATURE_TEAM_SYNCING", False)
+        superuser_group_sync_enabled = oidc_auth_enabled and (
             self.config.get("SUPERUSER_GROUP") or self.config.get("GLOBAL_READONLY_SUPERUSER_GROUP")
         )
         return bool(team_sync_enabled or superuser_group_sync_enabled)

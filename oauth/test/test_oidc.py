@@ -826,9 +826,20 @@ def test_group_claim_not_required_by_default(oidc_service, app_config):
 
 
 def test_group_claim_required_for_team_sync(oidc_service, app_config):
+    app_config["AUTHENTICATION_TYPE"] = "OIDC"
     app_config["FEATURE_TEAM_SYNCING"] = True
 
     assert oidc_service.requires_group_claim(app_config) is True
+
+
+@pytest.mark.parametrize("authentication_type", ["Database", "LDAP"])
+def test_group_claim_not_required_for_non_oidc_team_sync(
+    oidc_service, app_config, authentication_type
+):
+    app_config["AUTHENTICATION_TYPE"] = authentication_type
+    app_config["FEATURE_TEAM_SYNCING"] = True
+
+    assert oidc_service.requires_group_claim(app_config) is False
 
 
 @pytest.mark.parametrize("group_config", ["SUPERUSER_GROUP", "GLOBAL_READONLY_SUPERUSER_GROUP"])
@@ -839,8 +850,11 @@ def test_group_claim_required_for_oidc_superuser_sync(oidc_service, app_config, 
     assert oidc_service.requires_group_claim(app_config) is True
 
 
-def test_group_claim_not_required_for_non_oidc_superuser_config(oidc_service, app_config):
-    app_config["AUTHENTICATION_TYPE"] = "Database"
+@pytest.mark.parametrize("authentication_type", ["Database", "LDAP"])
+def test_group_claim_not_required_for_non_oidc_superuser_config(
+    oidc_service, app_config, authentication_type
+):
+    app_config["AUTHENTICATION_TYPE"] = authentication_type
     oidc_service.config["SUPERUSER_GROUP"] = "quay-admins"
 
     assert oidc_service.requires_group_claim(app_config) is False
