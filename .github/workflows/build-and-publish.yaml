@@ -145,7 +145,7 @@ jobs:
 
   build-arm64:
     name: Build ARM64 image
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     env:
       BRANCH_PREFIX: redhat-
       REGISTRY: ${{ secrets.REGISTRY || 'quay.io/projectquay' }}
