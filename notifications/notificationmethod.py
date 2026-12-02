@@ -8,20 +8,23 @@ from urllib.parse import urlparse
 
 import requests
 from flask_mail import Message
+from requests import Request
 
 import features
 from app import OVERRIDE_CONFIG_DIRECTORY, app, mail
 from data import model
 from util.fips import login_fips_safe
 from util.jsontemplate import JSONTemplate, JSONTemplateParseException
+from util.security.ssrf import (
+    get_environment_proxy_config,
+    validate_external_registry_url,
+)
 from util.validation import validate_email
 from workers.queueworker import JobException
 
 logger = logging.getLogger(__name__)
 
 METHOD_TIMEOUT = app.config.get("NOTIFICATION_SEND_TIMEOUT", 10)  # Seconds
-HOSTNAME_BLACKLIST = ["localhost", "127.0.0.1"]
-HOSTNAME_BLACKLIST.extend(app.config.get("WEBHOOK_HOSTNAME_BLACKLIST", []))
 MAIL_DEFAULT_SENDER = app.config.get("MAIL_DEFAULT_SENDER", "admin@example.com")
 SSL_FILENAMES = ["ssl.cert", "ssl.key"]
 
@@ -45,6 +48,59 @@ def _ssl_cert():
         return cert_files if cert_exists else None
 
     return None
+
+
+def _url_for_log(url):
+    """
+    Return a URL safe for logs/error messages.
+
+    Strips userinfo and redacts path/query/fragment so webhook tokens and
+    embedded credentials are not written in clear text.
+    """
+    if not url:
+        return url
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        if not host:
+            return "<redacted>"
+        if parsed.port is not None:
+            host = f"{host}:{parsed.port}"
+        scheme = parsed.scheme or "https"
+        return f"{scheme}://{host}/<redacted>"
+    except Exception:
+        return "<redacted>"
+
+
+def _validate_outbound_notification_url(url):
+    """
+    Validate a user-supplied notification callback URL against SSRF rules.
+
+    Uses the shared helper (DNS + private/metadata IP checks) already applied to
+    mirrors, proxy cache, and export-log callbacks. Passes process proxy env so
+    allowlisted hosts that only resolve via HTTP(S)_PROXY are handled the same
+    way as other SSRF-validated outbound URLs. Also honors the legacy
+    WEBHOOK_HOSTNAME_BLACKLIST config as an extra deny list.
+    """
+    validate_external_registry_url(
+        url,
+        resolve_dns=True,
+        allowed_hosts=app.config.get("SSRF_ALLOWED_HOSTS", []),
+        proxy_config=get_environment_proxy_config(),
+    )
+
+    # Match requests' authority normalization (e.g. %65vil.domain -> evil.domain)
+    # so percent-encoding cannot bypass WEBHOOK_HOSTNAME_BLACKLIST.
+    try:
+        prepared_url = Request("GET", url).prepare().url
+    except Exception:
+        prepared_url = None
+    hostname = (urlparse(prepared_url or url).hostname or "").lower()
+    extra_blocked = {
+        entry.lower() for entry in (app.config.get("WEBHOOK_HOSTNAME_BLACKLIST") or []) if entry
+    }
+    if hostname in extra_blocked:
+        raise ValueError(f"Hostname '{hostname}' is not allowed")
 
 
 class NotificationMethod(object):
@@ -234,11 +290,9 @@ class WebhookMethod(NotificationMethod):
         if not url:
             raise CannotValidateNotificationMethodException("Missing webhook URL")
 
-        parsed = urlparse(url)
-        if parsed.scheme != "https" and parsed.scheme != "http":
-            raise CannotValidateNotificationMethodException("Invalid webhook URL")
-
-        if parsed.hostname.lower() in HOSTNAME_BLACKLIST:
+        try:
+            _validate_outbound_notification_url(url)
+        except ValueError:
             raise CannotValidateNotificationMethodException("Invalid webhook URL")
 
         # If a template was specified, ensure it is a valid template.
@@ -256,14 +310,12 @@ class WebhookMethod(NotificationMethod):
         if not url:
             return
 
-        parsed = urlparse(url)
-        if parsed.scheme != "https" and parsed.scheme != "http":
-            logger.error("Invalid webhook URL: %s", url)
-            return
-
-        if parsed.hostname.lower() in HOSTNAME_BLACKLIST:
-            logger.error("Invalid webhook URL: %s", url)
-            return
+        # Re-validate at delivery time for legacy configs and records changed since creation.
+        try:
+            _validate_outbound_notification_url(url)
+        except ValueError:
+            logger.error("Invalid webhook URL: %s", _url_for_log(url))
+            raise NotificationMethodPerformException("Invalid webhook URL")
 
         payload = notification_data["event_data"]
         template = config_data.get("template")
@@ -278,15 +330,21 @@ class WebhookMethod(NotificationMethod):
         headers = {"Content-type": "application/json"}
 
         try:
+            # Do not follow redirects: a public URL can 302 to an internal address
+            # after SSRF validation. Matches export-log callback behavior.
             resp = requests.post(
                 url,
                 data=json.dumps(payload),
                 headers=headers,
                 cert=_ssl_cert(),
                 timeout=METHOD_TIMEOUT,
+                allow_redirects=False,
             )
             if resp.status_code // 100 != 2:
-                error_message = "%s response for webhook to url: %s" % (resp.status_code, url)
+                error_message = "%s response for webhook to url: %s" % (
+                    resp.status_code,
+                    _url_for_log(url),
+                )
                 logger.error(error_message)
                 logger.error(resp.content)
                 raise NotificationMethodPerformException(error_message)
@@ -492,8 +550,14 @@ class SlackMethod(NotificationMethod):
         return "slack"
 
     def validate(self, namespace_name, repo_name, config_data):
-        if not config_data.get("url", ""):
+        url = config_data.get("url", "")
+        if not url:
             raise CannotValidateNotificationMethodException("Missing Slack Callback URL")
+
+        try:
+            _validate_outbound_notification_url(url)
+        except ValueError:
+            raise CannotValidateNotificationMethodException("Invalid Slack Callback URL")
 
     def format_for_slack(self, message):
         message = message.replace("\n", " ")
@@ -506,6 +570,12 @@ class SlackMethod(NotificationMethod):
         url = config_data.get("url", "")
         if not url:
             return
+
+        try:
+            _validate_outbound_notification_url(url)
+        except ValueError:
+            logger.error("Invalid Slack callback URL: %s", _url_for_log(url))
+            raise NotificationMethodPerformException("Invalid Slack Callback URL")
 
         owner = model.user.get_user_or_org(notification_obj.repository.namespace_name)
         if not owner:
@@ -539,11 +609,20 @@ class SlackMethod(NotificationMethod):
         }
 
         try:
+            # Do not follow redirects: a public URL can 302 to an internal address
+            # after SSRF validation. Matches export-log callback behavior.
             resp = requests.post(
-                url, data=json.dumps(payload), headers=headers, timeout=METHOD_TIMEOUT
+                url,
+                data=json.dumps(payload),
+                headers=headers,
+                timeout=METHOD_TIMEOUT,
+                allow_redirects=False,
             )
             if resp.status_code // 100 != 2:
-                error_message = "%s response for Slack to url: %s" % (resp.status_code, url)
+                error_message = "%s response for Slack to url: %s" % (
+                    resp.status_code,
+                    _url_for_log(url),
+                )
                 logger.error(error_message)
                 logger.error(resp.content)
                 raise NotificationMethodPerformException(error_message)
