@@ -98,6 +98,7 @@ def get_sub_username_email_from_token(
                     "Configured OIDC group claim `%s` was not found in user info",
                     group_claim_name,
                 )
+                additional_info["groups"] = None
             else:
                 additional_info["groups"] = groups
 

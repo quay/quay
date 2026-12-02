@@ -66,8 +66,13 @@ class OIDCLoginService(OAuthService):
         self._http_client = client or config.get("HTTPCLIENT")
         self._mailing = config.get("FEATURE_MAILING", False)
         self._public_key_cache = _PublicKeyCache(self, 1, PUBLIC_KEY_CACHE_TTL)
+        self._group_sync_config = self.config
 
         self._validate_multi_config()
+
+    def set_group_sync_config(self, config):
+        """Sets the OIDC provider configuration used by the shared authentication handler."""
+        self._group_sync_config = config
 
     def _validate_multi_config(self):
         issuer = self.config.get("OIDC_ISSUER")
@@ -177,7 +182,8 @@ class OIDCLoginService(OAuthService):
         oidc_auth_enabled = app_config.get("AUTHENTICATION_TYPE") == "OIDC"
         team_sync_enabled = oidc_auth_enabled and app_config.get("FEATURE_TEAM_SYNCING", False)
         superuser_group_sync_enabled = oidc_auth_enabled and (
-            self.config.get("SUPERUSER_GROUP") or self.config.get("GLOBAL_READONLY_SUPERUSER_GROUP")
+            self._group_sync_config.get("SUPERUSER_GROUP")
+            or self._group_sync_config.get("GLOBAL_READONLY_SUPERUSER_GROUP")
         )
         return bool(team_sync_enabled or superuser_group_sync_enabled)
 

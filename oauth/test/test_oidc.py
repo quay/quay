@@ -817,7 +817,7 @@ def test_get_sub_username_email_with_missing_configured_group_claim(oidc_service
             fetch_groups=True,
         )
 
-    assert additional_info == {}
+    assert additional_info == {"groups": None}
     assert "Configured OIDC group claim `groups` was not found in user info" in caplog.text
 
 

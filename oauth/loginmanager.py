@@ -22,6 +22,7 @@ class OAuthLoginManager(object):
 
     def __init__(self, config, client=None):
         self.services = []
+        primary_oidc_config = None
 
         # Register the endpoints for each of the OAuth login services.
         for key in list(config.keys()):
@@ -36,9 +37,14 @@ class OAuthLoginManager(object):
                     if prefix in PREFIX_BLACKLIST:
                         raise Exception("Cannot use reserved config name %s" % key)
                     if prefix == "rhsso":
-                        self.services.append(RHSSOOAuthService(config, key, client=client))
+                        service = RHSSOOAuthService(config, key, client=client)
                     else:
-                        self.services.append(OIDCLoginService(config, key, client=client))
+                        service = OIDCLoginService(config, key, client=client)
+
+                    if primary_oidc_config is None:
+                        primary_oidc_config = service.config
+                    service.set_group_sync_config(primary_oidc_config)
+                    self.services.append(service)
 
     def get_service(self, service_id):
         for service in self.services:
