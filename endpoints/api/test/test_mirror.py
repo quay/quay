@@ -23,14 +23,6 @@ from endpoints.test.shared import client_with_identity
 from test.fixtures import *
 
 
-@pytest.fixture(autouse=True)
-def _mock_dns_for_ssrf_validation():
-    """Keep mirror endpoint tests independent of external DNS."""
-    with patch("util.security.ssrf._getaddrinfo") as mock_dns:
-        mock_dns.return_value = [(2, 1, 6, "", ("93.184.216.34", 0))]
-        yield mock_dns
-
-
 def _setup_mirror():
     repo = model.repository.get_repository("devtable", "simple")
     assert repo
@@ -72,6 +64,7 @@ def _setup_mirror():
         ("admin", "admin"),
     ],
 )
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 def test_create_mirror_sets_permissions(existing_robot_permission, expected_permission, app):
     mirror_bot, _ = model.user.create_robot(
         "newmirrorbot", model.user.get_namespace_user("devtable")
@@ -133,6 +126,7 @@ def test_get_repo_does_not_exist(app):
         resp = conduct_api_call(cl, RepoMirrorResource, "GET", params, None, 404)
 
 
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 def test_get_mirror(app):
     """
     Verify that performing a `GET` request returns expected and accurate data.
@@ -225,6 +219,7 @@ def test_get_mirror(app):
         ("architecture_filter", "amd64", 400),
     ],
 )
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 def test_change_config(key, value, expected_status, app):
     """
     Verify that changing each attribute works as expected.
@@ -359,6 +354,7 @@ def test_change_credentials(request_body, expected_status, app):
         conduct_api_call(cl, RepoMirrorResource, "PUT", params, request_body, expected_status)
 
 
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestRepoMirrorSSRFProtection:
     """Repository mirror API rejects internal source registries."""
 

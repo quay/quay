@@ -1,5 +1,3 @@
-from test.fixtures import *
-
 import pytest
 from httmock import HTTMock, urlmatch
 from mock import Mock, patch
@@ -15,6 +13,7 @@ from notifications.notificationmethod import (
     SlackMethod,
     WebhookMethod,
 )
+from test.fixtures import *
 from workers.notificationworker.models_pre_oci import pre_oci_model as model
 from workers.notificationworker.notificationworker import NotificationWorker
 
@@ -51,6 +50,7 @@ def test_basic_notification_endtoend(initialized_db):
         (SlackMethod, {"url": "http://example.com"}, "example.com"),
     ],
 )
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 def test_notifications(method, method_config, netloc, initialized_db):
     url_hit = [False]
 
