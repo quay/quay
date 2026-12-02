@@ -512,7 +512,7 @@ def mock_dns_for_ssrf_validation():
     to resolve properly and the SSRF checks themselves (like verification of hostname schema,
     blocked IP ranges and blacklist) all work as intended. The fixture is opt-in with
 
-    @pytest.mark.usefixture("mock_dns_for_ssrf_validation")
+    @pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 
     This makes other DNS validation tests work without change.
     """

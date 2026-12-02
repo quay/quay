@@ -745,6 +745,7 @@ def test_set_and_get_architecture_filter(app):
             assert resp["architecture_filter"] == []
 
 
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 def test_create_mirror_with_architecture_filter(app):
     """
     Verify architecture_filter can be set during mirror creation.
@@ -797,6 +798,7 @@ def test_create_mirror_with_invalid_architecture_filter(app):
         conduct_api_call(cl, RepoMirrorResource, "POST", params, request_body, 400)
 
 
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 def test_architecture_filter_blocked_when_sparse_index_disabled_post(app):
     """
     Verify POST with non-empty architecture_filter is rejected when FEATURE_SPARSE_INDEX is false.
@@ -835,6 +837,7 @@ def test_architecture_filter_blocked_when_sparse_index_disabled_put(app):
             assert "FEATURE_SPARSE_INDEX" in resp.json["detail"]
 
 
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 def test_architecture_filter_allowed_when_sparse_index_enabled_post(app):
     """
     Verify POST with architecture_filter succeeds when FEATURE_SPARSE_INDEX is true.
