@@ -30,6 +30,7 @@ export function useUpgradePlan(namespace: string, isOrg: boolean) {
   const {
     data: plans,
     isLoading: loadingPlans,
+    isPlaceholderData: plansArePlaceholder,
     error: errorFetchingPlans,
   } = useQuery(['plans'], () => fetchPlans(), {
     placeholderData: [],
@@ -52,7 +53,9 @@ export function useUpgradePlan(namespace: string, isOrg: boolean) {
   let maxPrivateCountReached = false;
   if (privateAllowed?.privateAllowed || privateAllowed?.privateCount == null) {
     planRequired = null;
-  } else {
+  } else if (plans && !plansArePlaceholder) {
+    // Only evaluate against the real catalog. `plans` is undefined when the
+    // request failed, and the [] placeholder would wrongly report a full quota.
     planRequired = plans
       .filter((p) => !p.deprecated)
       .filter((p) => (isOrg ? isOrgPlan(p) : true))
