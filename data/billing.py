@@ -479,6 +479,7 @@ class FakeStripe(object):
         FAKE_SUBSCRIPTION = AttrDict(
             {
                 "plan": FAKE_PLAN,
+                "status": "active",
                 "current_period_start": timegm(datetime.utcnow().utctimetuple()),
                 "current_period_end": timegm(
                     (datetime.utcnow() + timedelta(days=30)).utctimetuple()
