@@ -90,7 +90,7 @@ jobs:
       - name: Cypress run
         uses: cypress-io/github-action@v7
         with:
-          browser: chrome
+          browser: electron
           start: docker run --rm -p 8080:8080 -v ${{ github.workspace }}/config-tool/pkg/lib/editor/cypress/conf:/conf localhost/config-tool:latest editor --config-dir /conf --password qwerty
           wait-on: 'http://localhost:8080'
           wait-on-timeout: 120
