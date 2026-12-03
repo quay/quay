@@ -6,7 +6,9 @@ describe('Config tool', () => {
     cy.intercept('/api/v1/config/validate?mode=online').as('validate');
     cy.intercept('/api/v1/config/download').as('download');
 
-    cy.visit('http://quayconfig:qwerty@localhost:8080'); // notsecret
+    cy.visit('http://localhost:8080', {
+      auth: { username: 'quayconfig', password: 'qwerty' }, // notsecret
+    });
     cy.wait('@config');
     cy.get('h2').should('contain', 'Red Hat Quay Setup');
 
