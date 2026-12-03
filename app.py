@@ -230,7 +230,10 @@ def _request_end(resp):
     except HTTPException:
         jsonbody = None
 
-    values = request.values.to_dict()
+    try:
+        values = request.values.to_dict()
+    except HTTPException:
+        values = None
 
     if isinstance(jsonbody, dict):
         filter_logs(jsonbody, FILTERED_VALUES)
@@ -336,6 +339,7 @@ all_queues = [
     chunk_cleanup_queue,
     repository_gc_queue,
     namespace_gc_queue,
+    proxy_cache_blob_queue,
 ]
 
 # initialize upstream proxy downloader instance

@@ -28,23 +28,6 @@ from test.fixtures import *
 logger = logging.getLogger(__name__)
 
 
-@pytest.fixture()
-def _mock_dns_for_ssrf_validation():
-    """
-    Mock DNS resolution in the SSRF validation module so tests with hostnames
-    like harbor.example.com don't fail due to DNS lookup failures.
-
-    This only patches the socket reference inside util.security.ssrf, so the
-    requests library (used by verify-connection tests) still resolves DNS normally.
-
-    Applied explicitly via @pytest.mark.usefixtures to test classes that need it,
-    rather than autouse=True which masks potential DNS-related bugs.
-    """
-    with patch("util.security.ssrf._getaddrinfo") as mock_dns:
-        mock_dns.return_value = [(2, 1, 6, "", ("93.184.216.34", 0))]
-        yield mock_dns
-
-
 def _cleanup_org_mirror_config(orgname):
     """Helper to clean up any existing org mirror config."""
     try:
@@ -93,7 +76,7 @@ def _create_config_directly(orgname="buynlarge", robot_username="buynlarge+coolr
     return OrgMirrorConfig.create(**defaults)
 
 
-@pytest.mark.usefixtures("_mock_dns_for_ssrf_validation")
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestCreateOrgMirrorConfig:
     """Tests for POST /v1/organization/<orgname>/mirror endpoint."""
 
@@ -526,7 +509,7 @@ class TestCreateOrgMirrorConfig:
             proxy_config.delete_instance()
 
 
-@pytest.mark.usefixtures("_mock_dns_for_ssrf_validation")
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestDeleteOrgMirrorConfig:
     """Tests for DELETE /v1/organization/<orgname>/mirror endpoint."""
 
@@ -656,7 +639,7 @@ class TestDeleteOrgMirrorConfig:
         _cleanup_org_mirror_config(_EMPTY_ORG)
 
 
-@pytest.mark.usefixtures("_mock_dns_for_ssrf_validation")
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestUpdateOrgMirrorConfig:
     """Tests for PUT /v1/organization/<orgname>/mirror endpoint."""
 
@@ -1014,7 +997,7 @@ class TestUpdateOrgMirrorConfig:
         _cleanup_org_mirror_config("buynlarge")
 
 
-@pytest.mark.usefixtures("_mock_dns_for_ssrf_validation")
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestGetOrgMirrorConfig:
     """Tests for GET /v1/organization/<orgname>/mirror endpoint."""
 
@@ -1049,7 +1032,7 @@ class TestGetOrgMirrorConfig:
         _cleanup_org_mirror_config("buynlarge")
 
 
-@pytest.mark.usefixtures("_mock_dns_for_ssrf_validation")
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestVerifyOrgMirrorConnection:
     """Tests for POST /v1/organization/<orgname>/mirror/verify endpoint."""
 
@@ -1176,7 +1159,7 @@ class TestVerifyOrgMirrorConnection:
         _cleanup_org_mirror_config("buynlarge")
 
 
-@pytest.mark.usefixtures("_mock_dns_for_ssrf_validation")
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestSyncNow:
     """Tests for POST /v1/organization/<orgname>/mirror/sync-now endpoint."""
 
@@ -1248,7 +1231,7 @@ class TestSyncNow:
         _cleanup_org_mirror_config("buynlarge")
 
 
-@pytest.mark.usefixtures("_mock_dns_for_ssrf_validation")
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestSyncCancel:
     """Tests for POST /v1/organization/<orgname>/mirror/sync-cancel endpoint."""
 
@@ -1397,7 +1380,7 @@ class TestSyncCancel:
         _cleanup_org_mirror_config("buynlarge")
 
 
-@pytest.mark.usefixtures("_mock_dns_for_ssrf_validation")
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestOrgMirrorAuditLogging:
     """Tests for audit event logging in organization mirror API endpoints."""
 
@@ -1570,7 +1553,7 @@ class TestOrgMirrorAuditLogging:
         _cleanup_org_mirror_config("buynlarge")
 
 
-@pytest.mark.usefixtures("_mock_dns_for_ssrf_validation")
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestOrgMirrorSSRFProtection:
     """Tests for SSRF protection in organization mirror API endpoints (CWE-918)."""
 
