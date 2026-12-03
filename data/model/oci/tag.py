@@ -1226,21 +1226,57 @@ def _collect_referrer_subject_targets(repo_id, manifest_id, manifest_digest):
     return targets
 
 
-def _lookup_referrer_ids(repo_id, subject_digest):
+def _lookup_referrers(repo_id, subject_digest):
     """
-    Returns the IDs of the manifests in the repository whose subject is the
-    given digest. Materialized as a list to avoid IN (SELECT ...) inside an
-    UPDATE, which triggers the transitive-modification guard in GC tests and
-    is rejected by MySQL (error 1093) when the subquery reads the table being
-    updated.
+    Returns the manifests in the repository whose subject is the given digest.
+
+    Materialized as a list to avoid IN (SELECT ...) inside an UPDATE, which
+    triggers the transitive-modification guard in GC tests and is rejected by
+    MySQL (error 1093) when the subquery reads the table being updated.
     """
-    return [
-        row.id
-        for row in Manifest.select(Manifest.id).where(
+    return list(
+        Manifest.select(Manifest.id, Manifest.digest).where(
             Manifest.repository == repo_id,
             Manifest.subject == subject_digest,
         )
-    ]
+    )
+
+
+def _invalidate_manifest_pull_cache(repository_id, digests):
+    """
+    Drops cached manifest pulls for the given digests.
+
+    lookup_cached_manifest_by_digest stores a successful pull for
+    repository_manifest_cache_ttl (default 300s). Autoprune deletes tags
+    through oci.tag.delete_tag, which does not invalidate that entry, so a
+    referrer whose $temp-* tag was just expired stays pullable until the
+    cache expires. Invalidation is best-effort and runs after the expiry
+    transaction commits.
+    """
+    unique_digests = list(dict.fromkeys(digest for digest in digests if digest))
+    if not unique_digests:
+        return
+
+    try:
+        from app import model_cache
+        from data.cache.cache_key import for_repository_manifest
+    except Exception:
+        logger.debug("model cache unavailable; skipping manifest pull cache invalidation")
+        return
+
+    if model_cache is None:
+        return
+
+    cache_config = getattr(model_cache, "cache_config", None) or {}
+    for digest in unique_digests:
+        try:
+            model_cache.invalidate(for_repository_manifest(repository_id, digest, cache_config))
+        except Exception:
+            logger.warning(
+                "Failed to invalidate manifest pull cache for repository %s digest %s",
+                repository_id,
+                digest,
+            )
 
 
 def _resolve_manifest_id_and_digest(manifest):
@@ -1281,6 +1317,7 @@ def reset_referrer_manifest_expiration(repository_id, manifest, expiration=None)
     if resolved is None:
         return
 
+    expired_digests = []
     with db_transaction():
         # Serialize with retarget_tag: same namespace+key closes the check-then-act race.
         lock_id = compute_advisory_lock_id("retarget_tag", repo_id)
@@ -1290,17 +1327,25 @@ def reset_referrer_manifest_expiration(repository_id, manifest, expiration=None)
             if _manifest_has_live_reference(repo_id, target_id, now_ms):
                 continue
 
-            referrer_ids = _lookup_referrer_ids(repo_id, target_digest)
-            if not referrer_ids:
+            referrers = _lookup_referrers(repo_id, target_digest)
+            if not referrers:
                 continue
 
-            Tag.update(lifetime_end_ms=expiry_ms).where(
-                Tag.repository == repo_id,
-                Tag.manifest.in_(referrer_ids),
-                Tag.name.startswith("$temp-"),
-                Tag.hidden == True,
-                (Tag.lifetime_end_ms >> None) | (Tag.lifetime_end_ms > expiry_ms),
-            ).execute()
+            updated = (
+                Tag.update(lifetime_end_ms=expiry_ms)
+                .where(
+                    Tag.repository == repo_id,
+                    Tag.manifest.in_([referrer.id for referrer in referrers]),
+                    Tag.name.startswith("$temp-"),
+                    Tag.hidden == True,
+                    (Tag.lifetime_end_ms >> None) | (Tag.lifetime_end_ms > expiry_ms),
+                )
+                .execute()
+            )
+            if updated:
+                expired_digests.extend(referrer.digest for referrer in referrers)
+
+    _invalidate_manifest_pull_cache(repo_id, expired_digests)
 
 
 def revive_referrer_manifest_expiration(repository_id, manifest):
@@ -1332,13 +1377,13 @@ def revive_referrer_manifest_expiration(repository_id, manifest):
         db_advisory_xact_lock(lock_id)
 
         for _target_id, target_digest in _collect_referrer_subject_targets(repo_id, *resolved):
-            referrer_ids = _lookup_referrer_ids(repo_id, target_digest)
-            if not referrer_ids:
+            referrers = _lookup_referrers(repo_id, target_digest)
+            if not referrers:
                 continue
 
             Tag.update(lifetime_end_ms=None).where(
                 Tag.repository == repo_id,
-                Tag.manifest.in_(referrer_ids),
+                Tag.manifest.in_([referrer.id for referrer in referrers]),
                 Tag.name.startswith("$temp-"),
                 Tag.hidden == True,
                 ~(Tag.lifetime_end_ms >> None),
@@ -1362,17 +1407,18 @@ def expire_orphaned_referrer_temp_tags(repository_id):
     repo_id = getattr(repository_id, "id", repository_id)
     now_ms = get_epoch_timestamp_ms()
     expired = 0
+    expired_digests = []
 
     with db_transaction():
         lock_id = compute_advisory_lock_id("retarget_tag", repo_id)
         db_advisory_xact_lock(lock_id)
 
         referrers_by_subject = {}
-        for row in Manifest.select(Manifest.id, Manifest.subject).where(
+        for row in Manifest.select(Manifest.id, Manifest.digest, Manifest.subject).where(
             Manifest.repository == repo_id,
             ~(Manifest.subject >> None),
         ):
-            referrers_by_subject.setdefault(row.subject, []).append(row.id)
+            referrers_by_subject.setdefault(row.subject, []).append(row)
 
         if not referrers_by_subject:
             return 0
@@ -1385,23 +1431,27 @@ def expire_orphaned_referrer_temp_tags(repository_id):
             )
         }
 
-        for subject_digest, referrer_ids in referrers_by_subject.items():
+        for subject_digest, referrers in referrers_by_subject.items():
             subject_id = subject_ids.get(subject_digest)
             if subject_id is not None and _manifest_has_live_reference(repo_id, subject_id, now_ms):
                 continue
 
-            expired += (
+            updated = (
                 Tag.update(lifetime_end_ms=now_ms)
                 .where(
                     Tag.repository == repo_id,
-                    Tag.manifest.in_(referrer_ids),
+                    Tag.manifest.in_([referrer.id for referrer in referrers]),
                     Tag.name.startswith("$temp-"),
                     Tag.hidden == True,
                     (Tag.lifetime_end_ms >> None) | (Tag.lifetime_end_ms > now_ms),
                 )
                 .execute()
             )
+            expired += updated
+            if updated:
+                expired_digests.extend(referrer.digest for referrer in referrers)
 
+    _invalidate_manifest_pull_cache(repo_id, expired_digests)
     return expired
 
 

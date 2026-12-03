@@ -2136,6 +2136,62 @@ def test_delete_tag_expires_referrer_temp_tags(initialized_db):
         assert refreshed.lifetime_end_ms <= get_epoch_timestamp_ms()
 
 
+def test_delete_tag_invalidates_cached_referrer_manifest(initialized_db):
+    """Expiring a referrer's $temp-* tag must drop its cached manifest pull.
+
+    Manifest pulls are cached for repository_manifest_cache_ttl (default
+    300s). Autoprune deletes through oci.tag.delete_tag, which previously
+    left that entry in place, so a GET by digest kept returning 200 after
+    the temp tag was expired.
+    """
+    from data.cache.cache_key import for_repository_manifest
+
+    with patch("data.model.config.app_config", {"RESET_CHILD_MANIFEST_EXPIRATION": True}):
+        repo = create_repository("devtable", "newrepo", None)
+        subject_manifest, _ = create_manifest_for_testing(repo, "subject-cache")
+        assert retarget_tag("v1.0", subject_manifest.id) is not None
+
+        referrer_manifest, _ = create_manifest_for_testing(repo, "referrer-cache")
+        Manifest.update(subject=subject_manifest.digest).where(
+            Manifest.id == referrer_manifest.id
+        ).execute()
+        temp_tag = create_temporary_tag_if_necessary(referrer_manifest, 300, skip_expiration=True)
+        assert temp_tag is not None
+
+        mock_cache = MagicMock()
+        mock_cache.cache_config = {}
+        with patch("app.model_cache", mock_cache):
+            delete_tag(repo.id, "v1.0")
+
+        expected = for_repository_manifest(repo.id, referrer_manifest.digest, {})
+        mock_cache.invalidate.assert_any_call(expected)
+
+
+def test_delete_tag_keeps_cached_referrer_manifest_when_subject_stays_live(initialized_db):
+    """A referrer pull cache entry stays when the subject still has a live tag."""
+    with patch("data.model.config.app_config", {"RESET_CHILD_MANIFEST_EXPIRATION": True}):
+        repo = create_repository("devtable", "newrepo", None)
+        subject_manifest, _ = create_manifest_for_testing(repo, "subject-cache-live")
+        assert retarget_tag("v1.0", subject_manifest.id) is not None
+        assert retarget_tag("latest", subject_manifest.id) is not None
+
+        referrer_manifest, _ = create_manifest_for_testing(repo, "referrer-cache-live")
+        Manifest.update(subject=subject_manifest.digest).where(
+            Manifest.id == referrer_manifest.id
+        ).execute()
+        assert (
+            create_temporary_tag_if_necessary(referrer_manifest, 300, skip_expiration=True)
+            is not None
+        )
+
+        mock_cache = MagicMock()
+        mock_cache.cache_config = {}
+        with patch("app.model_cache", mock_cache):
+            delete_tag(repo.id, "v1.0")
+
+        mock_cache.invalidate.assert_not_called()
+
+
 def test_delete_tag_keeps_referrer_if_other_tags_exist(initialized_db):
     """$temp-* referrer tags should NOT be expired if the subject manifest
     still has other live tags."""
@@ -2343,8 +2399,26 @@ def test_expire_orphaned_referrer_temp_tags(initialized_db):
 
         # The dead subject's referrer has two alive hidden $temp-* tags (the
         # non-expiring one from the referrers API and the short-lived one from
-        # its by-digest creation); both are expired.
-        assert expire_orphaned_referrer_temp_tags(repo.id) == 2
+        # its by-digest creation); both are expired. The sweep must also drop
+        # the cached manifest pull, same as an explicit delete.
+        from data.cache.cache_key import for_repository_manifest
+
+        dead_referrer = Manifest.get(
+            Manifest.repository == repo, Manifest.subject == dead_subject.digest
+        )
+        live_referrer = Manifest.get(
+            Manifest.repository == repo, Manifest.subject == live_subject.digest
+        )
+        mock_cache = MagicMock()
+        mock_cache.cache_config = {}
+        with patch("app.model_cache", mock_cache):
+            assert expire_orphaned_referrer_temp_tags(repo.id) == 2
+
+        mock_cache.invalidate.assert_any_call(
+            for_repository_manifest(repo.id, dead_referrer.digest, {})
+        )
+        invalidated_keys = [call.args[0].key for call in mock_cache.invalidate.call_args_list]
+        assert not any(key.endswith(live_referrer.digest) for key in invalidated_keys)
 
         assert Tag.get_by_id(live_temp_tag.id).lifetime_end_ms is None
         expired = Tag.get_by_id(dead_temp_tag.id)

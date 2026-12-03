@@ -1022,14 +1022,17 @@ test.describe(
           }).toPass({timeout: 180_000, intervals: [10_000]});
 
           // Deleting the subject's last tag must expire the referrer's
-          // hidden $temp-* tag. That is observable without GC (the test
-          // stack runs with FEATURE_GARBAGE_COLLECTION: false): a GET of the
-          // referrer manifest by digest resolves through the alive-tag
-          // lookup, so it turns 404 once the temp tag is expired. Without
-          // the fix the temp tag never expires and the GET keeps returning
-          // 200. (The referrers endpoint cannot assert this: it resolves the
-          // subject with allow_dead=False and already 400s as soon as the
-          // subject's tag is pruned, regardless of the fix.)
+          // hidden $temp-* tag and drop its cached manifest pull. The pull
+          // cache TTL is 300s, and autoprune deletes through oci.tag.delete_tag
+          // rather than registry_model.delete_tag, so the expiry path has to
+          // invalidate the cache itself. A GET of the referrer by digest then
+          // resolves through the alive-tag lookup and turns 404. This is
+          // observable without GC (the test stack runs with
+          // FEATURE_GARBAGE_COLLECTION: false). Without the fix the temp tag
+          // never expires and the GET keeps returning 200. (The referrers
+          // endpoint cannot assert this: it resolves the subject with
+          // allow_dead=False and already 400s as soon as the subject's tag
+          // is pruned, regardless of the fix.)
           await expect
             .poll(
               async () =>
