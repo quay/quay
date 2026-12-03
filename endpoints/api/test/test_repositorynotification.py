@@ -88,6 +88,7 @@ def mock_get_notification(uuid):
         ),
     ],
 )
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 def test_create_repo_notification(namespace, repository, body, expected_code, authd_client):
     params = {"repository": namespace + "/" + repository}
     conduct_api_call(
