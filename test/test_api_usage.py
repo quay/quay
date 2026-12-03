@@ -10,6 +10,7 @@ from calendar import timegm
 from contextlib import contextmanager
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
+import pytest
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from httmock import HTTMock, all_requests, urlmatch
@@ -152,6 +153,7 @@ from endpoints.api.user import (
 from endpoints.building import PreparedBuild
 from endpoints.webhooks import webhooks
 from initdb import finished_database_for_testing, setup_database_for_testing
+from test.fixtures import mock_dns_for_ssrf_validation
 from test.helpers import assert_action_logged, check_transitive_modifications
 from util.morecollections import AttrDict
 from util.secscan.v4.fake import fake_security_scanner
@@ -3126,6 +3128,7 @@ class TestRepositoryEmail(ApiTestCase):
         self.assertEqual("simple", json["repository"])
 
 
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestRepositoryNotifications(ApiTestCase):
     def test_testnotification(self):
         self.login(ADMIN_ACCESS_USER)
