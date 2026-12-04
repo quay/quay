@@ -611,10 +611,11 @@ def verify_robot_jwt_token(robot_username, jwt_token, instance_keys):
 
     try:
         decoded_token = decode_bearer_token(jwt_token, instance_keys, config.app_config)
-    except InvalidBearerTokenException as ibte:
+    except InvalidBearerTokenException:
         # An expired or otherwise undecodable JWT is an invalid credential, not a server error.
         # Callers treat InvalidRobotCredentialException as a failed login and return a 401.
-        logger.debug("Robot %s JWT rejected: %s", robot_username, ibte)
+        # decode_bearer_token() already logs the underlying rejection reason.
+        logger.debug("Robot %s supplied an invalid JWT credential", robot_username)
         raise InvalidRobotCredentialException(
             "Could not find robot with username: %s and supplied password." % robot_username
         )
