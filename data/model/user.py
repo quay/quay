@@ -609,7 +609,16 @@ def verify_robot_jwt_token(robot_username, jwt_token, instance_keys):
     # or an external OIDC token
     # throws an exception if we cannot decode/verify the token
 
-    decoded_token = decode_bearer_token(jwt_token, instance_keys, config.app_config)
+    try:
+        decoded_token = decode_bearer_token(jwt_token, instance_keys, config.app_config)
+    except InvalidBearerTokenException as ibte:
+        # An expired or otherwise undecodable JWT is an invalid credential, not a server error.
+        # Callers treat InvalidRobotCredentialException as a failed login and return a 401.
+        logger.debug("Robot %s JWT rejected: %s", robot_username, ibte)
+        raise InvalidRobotCredentialException(
+            "Could not find robot with username: %s and supplied password." % robot_username
+        )
+
     assert decoded_token
 
     sub = decoded_token.get("sub")
