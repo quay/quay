@@ -63,20 +63,35 @@ class AutomaticFailoverWrapper(object):
 
         return getattr(self, attribute)
 
-    def execute(self, query, commit=SENTINEL, **context_options):
+    def execute(self, query, **context_options):
         ctx = self.get_sql_context(**context_options)
         sql, params = ctx.sql(query).query()
-        return self.execute_sql(sql, params, commit=commit)
+        return self.execute_sql(sql, params)
 
-    def execute_sql(self, sql, params=None, commit=SENTINEL):
+    def execute_sql(self, sql, params=None):
         try:
-            return self._primary_db.execute_sql(sql, params, commit)
-        except OperationalError:
+            logger.debug("Using read replica %s for query: %.200s", self._replica_label(), sql)
+            return self._primary_db.execute_sql(sql, params)
+        except OperationalError as ex:
             if self._fallback_db is not None:
+                original = getattr(ex, "orig", None) or ex
+                diag = getattr(original, "diag", None)
+                logger.warning(
+                    "Read replica %s failed (%s, sqlstate=%s, reason=%s), retrying query on the primary: %.200s",
+                    self._replica_label(),
+                    type(original).__name__,
+                    getattr(original, "sqlstate", None),
+                    getattr(diag, "message_primary", None),
+                    sql,
+                )
                 try:
-                    return self._fallback_db.execute_sql(sql, params, commit)
+                    return self._fallback_db.execute_sql(sql, params)
                 except OperationalError:
                     raise
+
+    def _replica_label(self):
+        params = getattr(self._primary_db, "connect_params", None) or {}
+        return "%s:%s" % (params.get("host"), params.get("port"))
 
 
 class ReadReplicaSupportedModel(Model):
