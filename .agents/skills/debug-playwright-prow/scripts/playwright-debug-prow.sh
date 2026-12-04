@@ -786,6 +786,8 @@ AUTH_MODE_REASON="collector sends no credentials; all GCS requests use the publi
 # Attachment paths in results.json are absolute container paths under
 # .../test-results/<dir>/<file>; the <dir>/<file> tail is uploaded next to
 # results.json, so map it onto ARTIFACT_BASE for a browsable URL.
+# JSON whose size grows with the run goes in by --slurpfile, not argv: Linux
+# refuses to exec a command with any single argument over 128 KiB.
 jq \
   --arg build_id "$BUILD_ID" \
   --arg job_name "$JOB_NAME" \
@@ -798,11 +800,11 @@ jq \
   --argjson has_build_log "$HAS_BUILD_LOG" \
   --argjson has_container_logs "$HAS_CONTAINER_LOGS" \
   --argjson has_jaeger_traces "$HAS_JAEGER_TRACES" \
-  --argjson container_log_files "$CONTAINER_LOG_FILES_JSON" \
-  --argjson redacted_container_log_files "$REDACTED_CONTAINER_LOG_FILES_JSON" \
-  --argjson jaeger_trace_files "$JAEGER_TRACE_FILES_JSON" \
+  --slurpfile container_log_files <(printf '%s' "$CONTAINER_LOG_FILES_JSON") \
+  --slurpfile redacted_container_log_files <(printf '%s' "$REDACTED_CONTAINER_LOG_FILES_JSON") \
+  --slurpfile jaeger_trace_files <(printf '%s' "$JAEGER_TRACE_FILES_JSON") \
   --arg jaeger_artifact_base_url "$JAEGER_ARTIFACT_BASE" \
-  --argjson mailpit "$MAILPIT_JSON" \
+  --slurpfile mailpit <(printf '%s' "$MAILPIT_JSON") \
   --arg prowjob_url "$PROWJOB_URL" \
   --arg prowjob_path "$PROWJOB_PATH" \
   --arg prowjob_status "$PROWJOB_STATUS" \
@@ -826,10 +828,10 @@ jq \
   --arg step_build_log_url "$BUILD_LOG_URL" \
   --arg step_build_log_path "$STEP_BUILD_LOG_PATH" \
   --arg step_build_log_status "$STEP_BUILD_LOG_STATUS" \
-  --argjson junit "$JUNIT_RECORDS_JSON" \
-  --argjson attachment_status_map "$ATTACHMENT_STATUS_MAP_JSON" \
-  --argjson evidence_gaps "$EVIDENCE_GAPS_JSON" \
-  --argjson builder_diagnostics "$BUILDER_DIAGNOSTICS_JSON" \
+  --slurpfile junit <(printf '%s' "$JUNIT_RECORDS_JSON") \
+  --slurpfile attachment_status_map <(printf '%s' "$ATTACHMENT_STATUS_MAP_JSON") \
+  --slurpfile evidence_gaps <(printf '%s' "$EVIDENCE_GAPS_JSON") \
+  --slurpfile builder_diagnostics <(printf '%s' "$BUILDER_DIAGNOSTICS_JSON") \
   --arg source_image_digest "$SOURCE_IMAGE_DIGEST" \
   --arg source_image_digest_reason "$SOURCE_IMAGE_DIGEST_REASON" \
   --arg release_config_revision "$RELEASE_CONFIG_REVISION" \
@@ -841,7 +843,7 @@ jq \
   def nullify: if . == "" then null else . end;
   def with_attachment_status:
     . as $a
-    | (if $a.url != null then ($attachment_status_map[$a.url] // {status: null, reason: null})
+    | (if $a.url != null then ($attachment_status_map[0][$a.url] // {status: null, reason: null})
        elif $a.body != null then {status: "inline", reason: "attachment body embedded in results.json"}
        else {status: "missing", reason: "no attachment path in results.json"} end) as $st
     | {name: $a.name, path: $a.path, url: $a.url} + $st;
@@ -872,7 +874,7 @@ jq \
       prowjob: { source_url: $prowjob_url, local_path: ($prowjob_path | nullify), status: $prowjob_status },
       clone_records: { source_url: $clone_records_url, local_path: ($clone_records_path | nullify), status: $clone_records_status },
       finished: { source_url: $finished_url, local_path: ($finished_path | nullify), status: $finished_status },
-      junit: $junit,
+      junit: $junit[0],
       provenance: {
         source_image_digest: { value: ($source_image_digest | nullify), reason: ($source_image_digest_reason | nullify) },
         release_config_revision: { value: ($release_config_revision | nullify), reason: ($release_config_revision_reason | nullify) },
@@ -887,13 +889,13 @@ jq \
       },
       has_container_logs: $has_container_logs,
       has_jaeger_traces: $has_jaeger_traces,
-      container_log_files: $container_log_files,
-      redacted_container_log_files: $redacted_container_log_files,
-      jaeger_trace_files: $jaeger_trace_files,
+      container_log_files: $container_log_files[0],
+      redacted_container_log_files: $redacted_container_log_files[0],
+      jaeger_trace_files: $jaeger_trace_files[0],
       jaeger_artifact_base_url: $jaeger_artifact_base_url,
-      mailpit: $mailpit,
-      evidence_gaps: $evidence_gaps,
-      builder_diagnostics: $builder_diagnostics,
+      mailpit: $mailpit[0],
+      evidence_gaps: $evidence_gaps[0],
+      builder_diagnostics: $builder_diagnostics[0],
       global_setup_failure: ($total == 0),
       stats: {
         total: $total,
