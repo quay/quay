@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
@@ -1165,6 +1165,28 @@ def test_jwt_robot_token(initialized_db):
 
     with patch("data.model.config.app_config", {"SERVER_HOSTNAME": "quay-aud"}):
         verify_robot("foobar+foo", mock_oidc_token, mock_instance_keys)
+
+
+def test_expired_jwt_robot_token_is_invalid_credential(initialized_db):
+    user = get_user("devtable")
+    create_robot("expired", user)
+
+    mock_instance_keys = Mock(InstanceKeys)
+    mock_instance_keys.service_name = "quay"
+    mock_instance_keys.get_service_key_public_key = Mock(return_value=MOCK_PUBLIC_KEY)
+
+    expired_token = generate_mock_oidc_token(
+        issuer="quay",
+        audience="quay-aud",
+        subject="devtable+expired",
+        # generate_mock_oidc_token interprets timestamps in local time, so use now() here.
+        issued_at=datetime.now() - timedelta(hours=2),
+        expiry_seconds=3600,
+    )
+
+    with patch("data.model.config.app_config", {"SERVER_HOSTNAME": "quay-aud"}):
+        with pytest.raises(model.InvalidRobotCredentialException):
+            verify_robot("devtable+expired", expired_token, mock_instance_keys)
 
 
 def test_get_estimated_robot_count(initialized_db):
