@@ -194,7 +194,7 @@ test.describe(
 
     test('concurrent first pulls of different tags from a new upstream repo must all succeed', async ({
       playwright,
-      userContext,
+      authenticatedRequest,
     }) => {
       // using a completely different repository here to not clash with previous tests
       const upstreamRepo = 'prometheus/node-exporter';
@@ -258,7 +258,7 @@ test.describe(
         );
 
         // every tag now has to be locally stored
-        const tagResponse = await userContext.request.get(
+        const tagResponse = await authenticatedRequest.get(
           `${API_URL}/api/v1/repository/${orgName}/${upstreamRepo}/tag/?onlyActiveTags=true&limit=100`,
           {headers: {'X-Requested-With': 'XMLHttpRequest'}},
         );
