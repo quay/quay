@@ -8,7 +8,11 @@ from mock import patch
 
 from app import proxy_cache_blob_queue
 from auth.scopes import READ_REPO
-from auth.test.mock_oidc_server import MOCK_PUBLIC_KEY, generate_mock_oidc_token
+from auth.test.mock_oidc_server import (
+    MOCK_PRIVATE_KEY,
+    MOCK_PUBLIC_KEY,
+    generate_mock_oidc_token,
+)
 from data import model
 from data.database import (
     DeletedNamespace,
@@ -43,6 +47,7 @@ from data.model.organization import (
 )
 from data.model.repository import create_repository
 from data.model.team import add_user_to_team, create_team
+from data.model import InvalidRobotCredentialException
 from data.model.user import (
     InvalidRobotException,
     InvalidUsernameException,
@@ -71,14 +76,35 @@ from data.model.user import (
     retrieve_robot_token,
     validate_reset_code,
     verify_robot,
+    verify_robot_jwt_token,
 )
 from data.queue import WorkQueue
 from digest.digest_tools import sha256_digest
 from test.fixtures import *
 from test.helpers import check_transitive_modifications
 from util.security.instancekeys import InstanceKeys
+from util.security.registry_jwt import generate_bearer_token
 from util.security.token import encode_public_private_token
 from util.timedeltastring import convert_to_timedelta
+
+
+def _mock_quay_instance_keys():
+    """InstanceKeys stub that signs and verifies with the shared mock RSA pair."""
+    keys = Mock(InstanceKeys)
+    keys.service_name = "quay"
+    keys.local_key_id = "mock-key-id"
+    keys.local_private_key = MOCK_PRIVATE_KEY
+    keys.get_service_key_public_key = Mock(return_value=MOCK_PUBLIC_KEY)
+    return keys
+
+
+def _robot_context(robot_username):
+    return {
+        "kind": "user",
+        "user": robot_username,
+        "entity_kind": "robot",
+        "entity_reference": robot_username,
+    }
 
 
 def test_federated_robot_jwt_includes_binding_without_api_scopes():
@@ -1165,6 +1191,135 @@ def test_jwt_robot_token(initialized_db):
 
     with patch("data.model.config.app_config", {"SERVER_HOSTNAME": "quay-aud"}):
         verify_robot("foobar+foo", mock_oidc_token, mock_instance_keys)
+
+
+@pytest.mark.parametrize(
+    "access",
+    [
+        # Typical /v2/auth pull-only registry JWT (CVE repro shape).
+        [{"type": "repository", "name": "devtable/frontend", "actions": ["pull"]}],
+        # Elevated push+pull registry JWT.
+        [{"type": "repository", "name": "devtable/frontend", "actions": ["push", "pull"]}],
+        # Multi-repo registry grant list.
+        [
+            {"type": "repository", "name": "devtable/a", "actions": ["pull"]},
+            {"type": "repository", "name": "devtable/b", "actions": ["pull"]},
+        ],
+        # Empty list is still registry-shaped (federation mints access as {}).
+        [],
+    ],
+)
+def test_verify_robot_rejects_registry_jwt_as_password(access, initialized_db):
+    """CVE-2026-134651: registry bearer JWTs must not authenticate as robot password."""
+    user = get_user("devtable")
+    robot, _ = create_robot("regjwt", user)
+    keys = _mock_quay_instance_keys()
+    audience = "localhost:8080"
+    registry_jwt = generate_bearer_token(
+        audience,
+        robot.username,
+        _robot_context(robot.username),
+        access,
+        3600,
+        keys,
+    )
+
+    with patch("data.model.config.app_config", {"SERVER_HOSTNAME": audience}):
+        with pytest.raises(InvalidRobotCredentialException, match="Registry token"):
+            verify_robot(robot.username, registry_jwt, keys)
+
+
+def test_verify_robot_rejects_jti_jwt_as_password(initialized_db):
+    """Persisted API-token JWT envelopes (jti) must not use the password JWT path."""
+    user = get_user("devtable")
+    robot, _ = create_robot("jtijwt", user)
+    keys = _mock_quay_instance_keys()
+    audience = "localhost:8080"
+    api_shaped_jwt = generate_bearer_token(
+        audience,
+        robot.username,
+        _robot_context(robot.username),
+        {},
+        3600,
+        keys,
+        {"jti": "00000000-0000-4000-8000-000000000001", "api_scopes": "repo:read"},
+    )
+
+    with patch("data.model.config.app_config", {"SERVER_HOSTNAME": audience}):
+        with pytest.raises(InvalidRobotCredentialException, match="API token"):
+            verify_robot(robot.username, api_shaped_jwt, keys)
+
+
+def test_verify_robot_accepts_federation_shaped_jwt_without_registry_access(initialized_db):
+    """Federated Quay JWTs mint access={} and must still pass verify_robot_jwt_token."""
+    user = get_user("devtable")
+    robot, _ = create_robot("fedjwt", user)
+    keys = _mock_quay_instance_keys()
+    audience = "localhost:8080"
+    federation_shaped = generate_bearer_token(
+        audience,
+        robot.username,
+        _robot_context(robot.username),
+        {},
+        3600,
+        keys,
+    )
+
+    with patch("data.model.config.app_config", {"SERVER_HOSTNAME": audience}):
+        assert verify_robot(robot.username, federation_shaped, keys) == robot
+
+
+def test_verify_robot_jwt_token_accepts_federation_token_with_api_scopes(initialized_db):
+    """Direct callers (e.g. STS tests) still validate federation JWTs via this helper."""
+    user = get_user("devtable")
+    robot, _ = create_robot("fedscopes", user)
+    keys = _mock_quay_instance_keys()
+    audience = "localhost:8080"
+    federation_jwt = generate_bearer_token(
+        audience,
+        robot.username,
+        _robot_context(robot.username),
+        {},
+        3600,
+        keys,
+        {
+            "api_scopes": "repo:read",
+            "federation_binding_id": "binding-id",
+            "federation_binding_version": 1,
+        },
+    )
+
+    with patch("data.model.config.app_config", {"SERVER_HOSTNAME": audience}):
+        # Does not raise; binding enforcement belongs to validate_robot_api_jwt.
+        verify_robot_jwt_token(robot.username, federation_jwt, keys)
+
+
+def test_verify_robot_jwt_token_rejects_unknown_signing_key(initialized_db):
+    """Invalid/untrusted JWTs must become credential errors, not uncaught decode errors."""
+    user = get_user("devtable")
+    robot, _ = create_robot("badsig", user)
+    keys = _mock_quay_instance_keys()
+    audience = "localhost:8080"
+    token = generate_bearer_token(
+        audience,
+        robot.username,
+        _robot_context(robot.username),
+        {},
+        3600,
+        keys,
+    )
+    # Simulate rotated/unknown kid: token header kid no longer resolves.
+    keys.get_service_key_public_key = Mock(return_value=None)
+
+    with patch("data.model.config.app_config", {"SERVER_HOSTNAME": audience}):
+        with pytest.raises(InvalidRobotCredentialException):
+            verify_robot_jwt_token(robot.username, token, keys)
+
+
+def test_verify_robot_still_accepts_robot_password_after_jwt_guards(initialized_db):
+    user = create_user_noverify("pwguard", "pwguard@example.com", email_required=False)
+    robot, token = create_robot("bot", user)
+    assert verify_robot(robot.username, token, None) == robot
 
 
 def test_get_estimated_robot_count(initialized_db):
