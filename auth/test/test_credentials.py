@@ -280,9 +280,7 @@ def test_federated_robot_jwt_still_validates_via_basic_credentials(app):
             }
         ],
     )[0]
-    federation_jwt = generate_federated_robot_jwt_token(
-        instance_keys, robot, "repo:read", binding
-    )
+    federation_jwt = generate_federated_robot_jwt_token(instance_keys, robot, "repo:read", binding)
 
     result, kind = validate_credentials(robot.username, federation_jwt)
 
