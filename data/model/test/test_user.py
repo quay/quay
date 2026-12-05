@@ -33,6 +33,7 @@ from data.database import (
     db_for_update,
 )
 from data.fields import Credential
+from data.model import InvalidRobotCredentialException
 from data.model.notification import create_notification
 from data.model.oauth import (
     assign_token_to_user,
@@ -47,7 +48,6 @@ from data.model.organization import (
 )
 from data.model.repository import create_repository
 from data.model.team import add_user_to_team, create_team
-from data.model import InvalidRobotCredentialException
 from data.model.user import (
     InvalidRobotException,
     InvalidUsernameException,

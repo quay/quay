@@ -640,16 +640,12 @@ def verify_robot_jwt_token(robot_username, jwt_token, instance_keys):
     # Quay-signed test/ephemeral tokens may omit access entirely.
     access = decoded_token.get("access")
     if isinstance(access, list):
-        raise InvalidRobotCredentialException(
-            "Registry token cannot be used as robot password"
-        )
+        raise InvalidRobotCredentialException("Registry token cannot be used as robot password")
 
     # mint_jwt() for persisted API tokens adds jti; that credential type must not
     # authenticate through the robot password JWT path.
     if decoded_token.get("jti"):
-        raise InvalidRobotCredentialException(
-            "API token cannot be used as robot password"
-        )
+        raise InvalidRobotCredentialException("API token cannot be used as robot password")
 
     sub = decoded_token.get("sub")
     aud = decoded_token.get("aud")
