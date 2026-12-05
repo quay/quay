@@ -605,12 +605,47 @@ def lookup_robot_and_metadata(robot_username):
 
 
 def verify_robot_jwt_token(robot_username, jwt_token, instance_keys):
-    # a robot token can be either an ephemeral JWT token
-    # or an external OIDC token
-    # throws an exception if we cannot decode/verify the token
+    """Validate a Quay-signed JWT presented as a robot *password*.
 
-    decoded_token = decode_bearer_token(jwt_token, instance_keys, config.app_config)
+    This path is only for short-lived Quay JWTs that are intentionally usable as
+    robot credentials (historically ephemeral / federation-shaped tokens with
+    ``access`` as an empty dict ``{}``, or legacy Quay-signed JWTs with no
+    ``access`` claim). It is **not** a general JWT verifier.
+
+    Token shapes that must not authenticate here (CVE-2026-134651 / CWE-303):
+
+    - **Registry bearer JWTs** from ``/v2/auth``: ``access`` is a *list* of
+      repository action grants. Accepting them as a password elevates a scoped
+      pull/push ticket to full robot identity and survives password regeneration.
+    - **Persisted robot API JWT envelopes** that carry ``jti``: those belong to
+      the API-token / ``validate_robot_api_jwt`` paths, not the password slot.
+
+    Federated robot JWTs minted with ``api_scopes`` (and ``access: {}``) are
+    primarily validated via ``validate_robot_api_jwt`` when used through
+    ``validate_credentials``. This helper still allows the federation *shape*
+    (``access`` dict / missing ``access``, no ``jti``) so signature/sub/aud
+    checks remain available to callers that invoke it directly.
+    """
+    try:
+        decoded_token = decode_bearer_token(jwt_token, instance_keys, config.app_config)
+    except InvalidBearerTokenException as exc:
+        # Surface as a credential failure so basic-auth callers do not 500 on a
+        # JWT-shaped but invalid/untrusted password.
+        raise InvalidRobotCredentialException(str(exc))
+
     assert decoded_token
+
+    # Registry tokens always set access to a list (possibly empty when no scopes
+    # were granted). Federated / temp robot JWTs mint access as {}. Legacy
+    # Quay-signed test/ephemeral tokens may omit access entirely.
+    access = decoded_token.get("access")
+    if isinstance(access, list):
+        raise InvalidRobotCredentialException("Registry token cannot be used as robot password")
+
+    # mint_jwt() for persisted API tokens adds jti; that credential type must not
+    # authenticate through the robot password JWT path.
+    if decoded_token.get("jti"):
+        raise InvalidRobotCredentialException("API token cannot be used as robot password")
 
     sub = decoded_token.get("sub")
     aud = decoded_token.get("aud")

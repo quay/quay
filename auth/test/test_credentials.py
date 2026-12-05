@@ -3,6 +3,7 @@
 from unittest.mock import patch
 
 import auth.credentials
+from app import instance_keys
 from auth.credential_consts import (
     ACCESS_TOKEN_USERNAME,
     APP_SPECIFIC_TOKEN_USERNAME,
@@ -14,7 +15,9 @@ from data import model
 from data.database import RobotAccountToken
 from data.model import api_token
 from data.model import config as model_config
+from data.model.user import generate_federated_robot_jwt_token
 from test.fixtures import *
+from util.security.registry_jwt import build_context_and_subject, generate_bearer_token
 
 
 def test_valid_user(app):
@@ -240,3 +243,48 @@ def test_invalid_unicode_robot_2(app):
     assert not result.auth_valid
     msg = "Could not find robot with username: devtable+somerobot and supplied password."
     assert result == ValidateResult(AuthKind.credentials, error_message=msg)
+
+
+def test_registry_jwt_rejected_as_robot_basic_credential(app):
+    """CVE-2026-134651: /v2/auth registry JWT must not authenticate via basic robot password."""
+    from auth.auth_context_type import ValidatedAuthContext
+
+    robot, _ = model.user.create_robot("regcred", model.user.get_user("devtable"))
+    context, subject = build_context_and_subject(ValidatedAuthContext(robot=robot))
+    registry_jwt = generate_bearer_token(
+        model_config.app_config["SERVER_HOSTNAME"],
+        subject,
+        context,
+        [{"type": "repository", "name": "devtable/frontend", "actions": ["pull"]}],
+        3600,
+        instance_keys,
+    )
+
+    result, kind = validate_credentials(robot.username, registry_jwt)
+
+    assert kind == CredentialKind.robot
+    assert not result.auth_valid
+    assert result.error_message == "Registry token cannot be used as robot password"
+
+
+def test_federated_robot_jwt_still_validates_via_basic_credentials(app):
+    """Federation JWTs with api_scopes keep working through validate_robot_api_jwt."""
+    robot, _ = model.user.create_robot("fedcred", model.user.get_user("devtable"))
+    binding = model.user.create_robot_federation_config(
+        robot,
+        [
+            {
+                "issuer": "https://issuer.example",
+                "subject": robot.username,
+                "api_scopes": "repo:read",
+            }
+        ],
+    )[0]
+    federation_jwt = generate_federated_robot_jwt_token(instance_keys, robot, "repo:read", binding)
+
+    result, kind = validate_credentials(robot.username, federation_jwt)
+
+    assert kind == CredentialKind.robot
+    assert result.auth_valid
+    assert result.context.robot == robot
+    assert result.context.federation_binding == binding
