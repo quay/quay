@@ -614,8 +614,8 @@ def verify_robot_jwt_token(robot_username, jwt_token, instance_keys):
     except InvalidBearerTokenException:
         # An expired or otherwise undecodable JWT is an invalid credential, not a server error.
         # Callers treat InvalidRobotCredentialException as a failed login and return a 401.
-        # decode_bearer_token() already logs the underlying rejection reason.
-        logger.debug("Robot %s supplied an invalid JWT credential", robot_username)
+        # The rejection reason is already logged by decode_bearer_token(); the robot is
+        # recorded in the credential failure audit log.
         raise InvalidRobotCredentialException(
             "Could not find robot with username: %s and supplied password." % robot_username
         )
