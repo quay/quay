@@ -1,9 +1,11 @@
+from types import SimpleNamespace
+
 import pytest
 from mock import patch
 
 # Import app before data.users: data.users -> externaloidc -> app -> data.users is circular
 # when data.users is imported first (e.g. running this file on its own).
-from app import app  # noqa: F401
+from app import app, usermanager  # noqa: F401
 from data import database, model
 from data.users import DatabaseUsers, UserAuthentication, get_users_handler
 from endpoints.oauth.login import _conduct_oauth_login
@@ -462,3 +464,200 @@ def test_existing_account_in_oidc(app, oidc_login_service):
         result.user_obj, oidc_login_service.service_id()
     )
     assert external_login is not None
+
+
+def _auth(state, auth_type, services):
+    ua = UserAuthentication()
+    ua.state = state
+    ua.app = SimpleNamespace(config={"AUTHENTICATION_TYPE": auth_type})
+    ua.oauth_login = SimpleNamespace(services=services)
+    return ua
+
+
+def _team_sync_oidc_service(key="TEST_LOGIN_CONFIG", **overrides):
+    config = {
+        "CLIENT_ID": "foo",
+        "CLIENT_SECRET": "bar",
+        "SERVICE_NAME": "test service",
+        "OIDC_SERVER": "http://fakeoidc",
+        "PREFERRED_GROUP_CLAIM_NAME": "groups",
+        "DEBUGGING": True,
+    }
+
+    config.update(overrides)
+    return OIDCLoginService({key: config}, key)
+
+
+def _oidc_synced_team(teamname, group_name):
+    org = model.organization.get_organization("buynlarge")
+    synced_team = model.team.create_team(teamname, org, "member")
+    model.team.set_team_syncing(synced_team, "oidc", {"group_name": group_name})
+    return synced_team
+
+
+def _team_member_names(team):
+    return [m.username for m in model.organization.get_organization_team_members(team.id)]
+
+
+def _oidc_login(
+    app, auth_system, login_service, lid, username, groups, auth_type="Database", team_syncing=True
+):
+    # app fixture doesn't have FEATURE_TEAM_SYNCING so we need to turn it on explicitly
+    config = dict(app.config, FEATURE_TEAM_SYNCING=team_syncing, AUTHENTICATION_TYPE=auth_type)
+    with patch("features.TEAM_SYNCING", team_syncing):
+        return _conduct_oauth_login(
+            config,
+            analytics,
+            auth_system,
+            login_service,
+            lid,
+            username,
+            f"{username}@example.com",
+            additional_login_info={"groups": groups},
+        )
+
+
+def test_oidc_login_syncs_teams_under_database_auth(app):
+    """
+    Regression test: OIDC login with group claim under AUTHENTICATION_TYPE: Database
+    used to crash with a TypeError (DatabaseUsers has no sync_user_groups). This should no
+    longer happen, teams should be properly synced to their bound OIDC groups and login should
+    succeed.
+    """
+    oidc = _team_sync_oidc_service()
+    auth_system = _auth(DatabaseUsers(), "Database", [oidc])
+
+    # get org info and create team sync
+    quay_devs = _oidc_synced_team("quay_devs", "oidcsynced")
+    assert quay_devs is not None
+
+    # call login, must not raise an exception
+    result = _oidc_login(
+        app, auth_system, oidc, "oidc-sub-1", "oidcuser", ["oidcsynced"], "Database", True
+    )
+
+    assert result.error_message is None
+    assert result.user_obj.username in _team_member_names(quay_devs)
+
+
+def test_oidc_login_removes_user_from_team_when_group_missing(app):
+    """
+    Verifies that the user is removed from a synced team if the user object is missing the OIDC
+    group identifier.
+    """
+    oidc = _team_sync_oidc_service()
+    auth_system = _auth(DatabaseUsers(), "Database", [oidc])
+    synced_team = _oidc_synced_team("oidcsynced", "quay-devs")
+
+    # create a federated user in the database and add it to the team
+    user = model.user.create_federated_user(
+        "oidcuser", "oidcuser@example.com", oidc.service_id(), "oidc-sub-1", False
+    )
+    model.team.add_user_to_team(user, synced_team)
+    assert "oidcuser" in _team_member_names(synced_team)
+
+    # conduct login
+    result = _oidc_login(
+        app,
+        auth_system,
+        oidc,
+        "oidc-sub-1",
+        "oidcuser",
+        ["some-other-group"],
+    )
+
+    assert result.error_message is None
+    assert result.user_obj.id == user.id
+    assert "oidcuser" not in _team_member_names(synced_team)
+
+
+def test_oidc_login_via_other_provider_does_not_change_team(app):
+    """
+    Verifies that if a user is logged via another provider, team membership remains the same.
+
+    add in subsequent PR: enable OIDC team syncing against any OIDC provider (would probably require
+    a database schema change because we would need to verify the team source, which we don't do today)
+    """
+    # set up two separate OIDC providers
+    team_sync_oidc = _team_sync_oidc_service()
+    other_oidc = _team_sync_oidc_service(
+        key="DIFFERENT_PROVIDER_LOGIN_CONFIG",
+        SERVICE_NAME="Other IDP",
+    )
+    auth_system = _auth(DatabaseUsers(), "Database", [team_sync_oidc, other_oidc])
+    synced_team = _oidc_synced_team("oidcsynced", "quay-devs")
+
+    # create federated user and add it to the team
+    user = model.user.create_federated_user(
+        "oidcuser", "oidcuser@example.com", other_oidc.service_id(), "other-sub-1", False
+    )
+    model.team.add_user_to_team(user, synced_team)
+
+    # conduct login
+    result = _oidc_login(
+        app,
+        auth_system,
+        other_oidc,
+        "other-sub-1",
+        "oidcuser",
+        [],
+    )
+
+    assert result.error_message is None
+    assert "oidcuser" in _team_member_names(synced_team)
+
+
+def test_oidc_login_with_team_syncing_disabled_is_noop(app):
+    """
+    Verifies that if team syncing is turned off, no syncing is attempted even if groups claim is present.
+    """
+    oidc = _team_sync_oidc_service()
+    auth_system = _auth(DatabaseUsers(), "Database", [oidc])
+    synced_team = _oidc_synced_team("oidcsynced", "quay-devs")
+
+    result = _oidc_login(
+        app,
+        auth_system,
+        oidc,
+        "oidc-sub-1",
+        "oidcuser",
+        ["quay-devs"],
+        team_syncing=False,
+    )
+
+    assert result.error_message is None
+    assert "oidcuser" not in _team_member_names(synced_team)
+
+
+def test_oidc_login_under_ldap_auth_does_not_sync_oidc_group(app):
+    """
+    Verifies that OIDC syncing does not work if auth provider is LDAP.
+
+    add in subsequent PR: enable OIDC team syncing with LDAP as well (would probably require
+    a database schema change because we would need to verify the team source, which we don't do today)
+    """
+    oidc = _team_sync_oidc_service()
+    synced_team = _oidc_synced_team("oidcsynced", "quay-devs")
+
+    with mock_ldap() as ldap:
+        auth_system = _auth(ldap, "LDAP", [oidc])
+        result = _oidc_login(
+            app, auth_system, oidc, "oidc-sub-1", "oidcuser", ["quay-devs"], auth_type="LDAP"
+        )
+
+    assert result.error_message is None
+    assert "oidcuser" not in _team_member_names(synced_team)
+
+
+def test_oidc_login_uder_database_auth_does_not_sync_superusers(app):
+    """
+    Verifies that super user syncing does not work when auth system is set to
+    DATABASE.
+    """
+    oidc = _team_sync_oidc_service(SUPERUSER_GROUP="quay-admins")
+    auth_system = _auth(DatabaseUsers(), "Database", [oidc])
+
+    result = _oidc_login(app, auth_system, oidc, "oidc-sub-1", "oidcuser", ["quay-admins"])
+
+    assert result.error_message is None
+    assert not usermanager.is_superuser("oidcuser")
