@@ -1742,7 +1742,15 @@ class TestUpdateOrganizationTeamMember(ApiTestCase):
     def test_updatemembers_syncedteam(self):
         self.login(ADMIN_ACCESS_USER)
 
-        with patch("endpoints.api.team.authentication", AttrDict({"federated_service": "foobar"})):
+        with patch(
+            "endpoints.api.team.authentication",
+            AttrDict(
+                {
+                    "federated_service": "foobar",
+                    "team_sync_service": "foobar",
+                },
+            ),
+        ):
             # Add the user to a non-synced team, which should succeed.
             self.putJsonResponse(
                 TeamMember,
