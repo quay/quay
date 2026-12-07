@@ -155,7 +155,7 @@ def disallow_for_synced_team(except_robots=False):
         def wrapper(self, *args, **kwargs):
             # Team sync can come from a federated auth backend (internal auth set to LDAP/Keystone/OIDC) or
             # from an OIDC login service when internal auth system is set to Database.
-            if authentication.federated_service or authentication.team_sync_service:
+            if authentication.team_sync_service:
                 orgname = kwargs["orgname"]
                 teamname = kwargs["teamname"]
                 if model.team.get_team_sync_information(orgname, teamname):
