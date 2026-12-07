@@ -1,3 +1,4 @@
+from test.fixtures import *  # isort: skip
 from types import SimpleNamespace
 
 import pytest
@@ -5,7 +6,7 @@ from mock import patch
 
 # Import app before data.users: data.users -> externaloidc -> app -> data.users is circular
 # when data.users is imported first (e.g. running this file on its own).
-from app import app, usermanager  # noqa: F401
+from app import usermanager  # noqa: F401
 from data import database, model
 from data.users import DatabaseUsers, UserAuthentication, get_users_handler
 from endpoints.oauth.login import _conduct_oauth_login
@@ -13,7 +14,6 @@ from oauth.loginmanager import OAuthLoginManager
 from oauth.oidc import OIDCLoginService
 from oauth.services.github import GithubOAuthService
 from test.analytics import analytics
-from test.fixtures import *
 from test.test_ldap import mock_ldap
 
 

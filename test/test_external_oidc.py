@@ -524,3 +524,20 @@ def test_service_metadata_fails_soft_when_discovery_fails():
         OIDCLoginService, "get_issuer", side_effect=DiscoveryFailureException("idp down")
     ):
         assert oidc_instance.service_metadata() == {}
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ({"group_name": "quay-devs"}, True),
+        ({}, False),
+        ({"group_name": ""}, False),
+        ({"group_name": "   "}, False),
+        ({"group_name": 123}, False),
+        ([], False),
+        (None, False),
+    ],
+)
+def test_check_group_lookup_args(args, expected):
+    status, _ = OIDCAuthTests().fake_oidc().check_group_lookup_args(args)
+    assert status is expected
