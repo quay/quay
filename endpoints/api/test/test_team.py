@@ -312,3 +312,16 @@ def test_team_sync_with_db_backend_get_team_members(app):
             # verify GET reports can_sync and synced_config
             assert resp.json["can_sync"] == {"service": "oidc", "issuer_domain": "fakeoidc"}
             assert resp.json["synced"]["config"] == payload
+
+
+def test_synced_team_allows_membership_changes_when_team_sync_disabled(app):
+    """
+    Verifies that with FEATURE_TEAM_SYNCING: off, leftover sync records must not
+    lock the team.
+    """
+    with mock_ldap() as ldap:
+        with patch("endpoints.api.team.authentication", _wrap(ldap)):
+            with patch("features.TEAM_SYNCING", False):
+                with client_with_identity("devtable", app) as cl:
+                    params = dict(SYNCED_TEAM_PARAMS, membername="devtable")
+                    conduct_api_call(cl, TeamMember, "PUT", params, None, 200)
