@@ -1,3 +1,5 @@
+# test.fixtures must be imported before data.users to avoid a circular dependency.
+from test.fixtures import *  # isort: skip
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +13,6 @@ from data.users import (
     OIDCUsers,
     UserAuthentication,
 )
-from test.fixtures import *
 
 
 def _oidc_service(**overrides):
