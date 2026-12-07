@@ -117,8 +117,16 @@ class OIDCUsers(FederatedUsers):
 
     def check_group_lookup_args(self, group_lookup_args, disable_pagination=False):
         """
-        No way to verify if the group is valid, so assuming the group is valid
+        OIDC groups can't currently be looked up at the IdP, so only the shape of the config is checked.
+        Membership is filled in from the group claim on the user's next login.
         """
+        if not isinstance(group_lookup_args, dict):
+            return (False, "Invalid group configuration")
+
+        group_name = group_lookup_args.get("group_name")
+        if not isinstance(group_name, str) or not group_name.strip():
+            return (False, "Missing group_name")
+
         return (True, None)
 
     def get_user(self, username_or_email):
