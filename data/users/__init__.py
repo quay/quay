@@ -46,6 +46,18 @@ def get_federated_service_name(authentication_type):
 LDAP_CERT_FILENAME = "ldap.crt"
 
 
+def get_oidc_login_service(oauth_login):
+    """
+    Returns the OIDC login service used for team syncing (the first configured one), or None.
+    """
+    if not oauth_login:
+        return None
+    for service in oauth_login.services:
+        if isinstance(service, OIDCLoginService):
+            return service
+    return None
+
+
 def _get_oidc_users(oauth_login):
     """
     Builds an OIDCUsers class from the first configured OIDC provider, or None.
@@ -53,30 +65,30 @@ def _get_oidc_users(oauth_login):
     if not oauth_login:
         return None
 
-    for service in oauth_login.services:
-        if isinstance(service, OIDCLoginService):
-            config = service.config
-            client_id = config.get("CLIENT_ID", None)
-            client_secret = config.get("CLIENT_SECRET", None)
-            oidc_server = config.get("OIDC_SERVER", None)
-            service_name = config.get("SERVICE_NAME", None)
-            login_scopes = config.get("LOGIN_SCOPES", None)
-            preferred_group_claim_name = config.get("PREFERRED_GROUP_CLAIM_NAME", None)
-            oidc_superuser_group = config.get("SUPERUSER_GROUP", None)
-            oidc_global_readonly_superuser_group = config.get(
-                "GLOBAL_READONLY_SUPERUSER_GROUP", None
-            )
+    service = get_oidc_login_service(oauth_login)
+    if service is None:
+        return None
 
-            return OIDCUsers(
-                client_id,
-                client_secret,
-                oidc_server,
-                service_name,
-                login_scopes,
-                preferred_group_claim_name,
-                oidc_superuser_group=oidc_superuser_group,
-                oidc_global_readonly_superuser_group=oidc_global_readonly_superuser_group,
-            )
+    config = service.config
+    client_id = config.get("CLIENT_ID", None)
+    client_secret = config.get("CLIENT_SECRET", None)
+    oidc_server = config.get("OIDC_SERVER", None)
+    service_name = config.get("SERVICE_NAME", None)
+    login_scopes = config.get("LOGIN_SCOPES", None)
+    preferred_group_claim_name = config.get("PREFERRED_GROUP_CLAIM_NAME", None)
+    oidc_superuser_group = config.get("SUPERUSER_GROUP", None)
+    oidc_global_readonly_superuser_group = config.get("GLOBAL_READONLY_SUPERUSER_GROUP", None)
+
+    return OIDCUsers(
+        client_id,
+        client_secret,
+        oidc_server,
+        service_name,
+        login_scopes,
+        preferred_group_claim_name,
+        oidc_superuser_group=oidc_superuser_group,
+        oidc_global_readonly_superuser_group=oidc_global_readonly_superuser_group,
+    )
 
 
 def get_users_handler(config, _, override_config_dir, oauth_login):
@@ -299,6 +311,13 @@ class UserAuthentication(object):
         """
         backend = self.team_sync_backend
         return backend.federated_service if backend is not None else None
+
+    @property
+    def team_sync_login_service(self):
+        """
+        Returns the OIDC login service whose group claims drive team sync, or None.
+        """
+        return get_oidc_login_service(self.oauth_login)
 
     @property
     def requires_distinct_cli_password(self):
