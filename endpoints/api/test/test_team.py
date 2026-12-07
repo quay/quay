@@ -14,7 +14,7 @@ from data.users import (
 )
 from endpoints.api import api
 from endpoints.api.organization import Organization
-from endpoints.api.team import OrganizationTeamSyncing, TeamMemberList
+from endpoints.api.team import OrganizationTeamSyncing, TeamMember, TeamMemberList
 from endpoints.api.test.shared import conduct_api_call
 from endpoints.test.shared import client_with_identity
 from test.fixtures import *
@@ -176,6 +176,30 @@ def test_team_sync_with_db_backend_and_oidc(app):
             assert sync_info is None
 
 
+def test_synced_team_rejects_manual_membership_changes_under_db_auth(app):
+    """
+    Verifies that once a team is synced from an OIDC provider under Database auth,
+    members cannot be added or removed by hand to/from the team.
+    """
+    oidc = _oidc_service()
+    auth_object = _auth(DatabaseUsers(), "Database", [oidc])
+
+    with patch("endpoints.api.team.authentication", auth_object):
+        with client_with_identity("devtable", app) as cl:
+            conduct_api_call(
+                cl,
+                OrganizationTeamSyncing,
+                "POST",
+                UNSYNCED_TEAM_PARAMS,
+                {"group_name": "g"},
+            )
+
+            # verify that users cannot be added or deleted manually
+            params = dict(UNSYNCED_TEAM_PARAMS, membername="devtable")
+            conduct_api_call(cl, TeamMember, "PUT", params, None, 400)
+            conduct_api_call(cl, TeamMember, "DELETE", params, None, 400)
+
+
 def test_team_sync_with_db_backend_removes_existing_users_from_team(app):
     """
     Verifies that turning on syncing removes all users from the current team.
@@ -217,13 +241,6 @@ def test_team_sync_with_db_backend_removes_existing_users_from_team(app):
             assert len(members) == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="OIDCUsers.check_group_lookup_args accepts any config so an empty group syncs "
-    "the team against nothing and wipes team membership information. This is pre-existing "
-    "under {'AUTHENTICATION_TYPE': 'OIDC'}."
-    "To be fixed in a follow-up PR.",
-)
 def test_team_sync_with_db_backend_and_no_payload_returns_400(app):
     """
     If the payload is not sent, verify that the API returns a 400 Bad Request.
@@ -249,6 +266,15 @@ def test_team_sync_with_db_backend_and_no_payload_returns_400(app):
             conduct_api_call(
                 cl, OrganizationTeamSyncing, "POST", UNSYNCED_TEAM_PARAMS, {}, expected_code=400
             )
+
+    assert (
+        model.team.get_team_sync_information(
+            UNSYNCED_TEAM_PARAMS["orgname"],
+            UNSYNCED_TEAM_PARAMS["teamname"],
+        )
+        is None
+    )
+    assert len(model.team.list_team_users(team)) == membership_count
 
 
 def test_team_sync_with_db_backend_get_team_members(app):
