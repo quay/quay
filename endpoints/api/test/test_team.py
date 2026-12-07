@@ -265,7 +265,10 @@ def test_team_sync_with_db_backend_get_team_members(app):
     }
 
     # conduct call
-    with patch("endpoints.api.team.authentication", auth_object):
+    with (
+        patch("endpoints.api.team.authentication", auth_object),
+        patch.object(OIDCUsers, "service_metadata", return_value={"issuer_domain": "fakeoidc"}),
+    ):
         with client_with_identity("devtable", app) as cl:
             conduct_api_call(cl, OrganizationTeamSyncing, "POST", UNSYNCED_TEAM_PARAMS, payload)
             # Ensure the team is now synced.
@@ -279,4 +282,7 @@ def test_team_sync_with_db_backend_get_team_members(app):
             # conduct team membership call list
             resp = conduct_api_call(cl, TeamMemberList, "GET", UNSYNCED_TEAM_PARAMS)
             assert resp is not None
-            print(resp)
+
+            # verify GET reports can_sync and synced_config
+            assert resp.json["can_sync"] == {"service": "oidc", "issuer_domain": "fakeoidc"}
+            assert resp.json["synced"]["config"] == payload

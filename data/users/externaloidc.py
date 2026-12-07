@@ -39,7 +39,14 @@ class OIDCUsers(FederatedUsers):
     def service_metadata(self):
         for service in app.oauth_login.services:
             if isinstance(service, OIDCLoginService):
-                return {"issuer_domain": urlparse(service.get_issuer()).netloc}
+                try:
+                    return {"issuer_domain": urlparse(service.get_issuer()).netloc}
+                except Exception as e:
+                    # if discovery fails, log an exception and return an empty object
+                    # we feed the display metadata based on the response, so don't let
+                    # it break the caller.
+                    logger.exception("Could not load OIDC issuer metadata: %s", e)
+                    return {}
         return {}
 
     def is_superuser(self, username: str):
