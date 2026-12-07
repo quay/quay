@@ -140,13 +140,21 @@ def _attach_service(config, login_service, user_obj, lid, lusername):
 
 
 def sync_oidc_groups(additional_login_info, user_obj, auth_system, login_service, config):
-    if (
-        config.get("AUTHENTICATION_TYPE", "oidc")
-        and config.get("FEATURE_TEAM_SYNCING", False)
-        and additional_login_info
-    ):
-        auth_system.sync_user_groups(additional_login_info.get("groups"), user_obj, login_service)
-    return
+    if not additional_login_info:
+        return
+
+    backend = auth_system.team_sync_backend
+    if backend is None or backend.federated_service != "oidc":
+        # either we have no team sync or teams sync from LDAP/Keystone so OIDC group syncing doesn't apply
+        return
+
+    # Only the OIDC provider that backs team sync may change memberships. A login through
+    # another provider would otherwise remove the user from every OIDC synced team.
+    sync_login_service = auth_system.team_sync_login_service
+    if sync_login_service is None or login_service.service_id() != sync_login_service.service_id():
+        return
+
+    backend.sync_user_groups(additional_login_info.get("groups"), user_obj, login_service)
 
 
 def sync_oidc_superusers(additional_login_info, user_obj, auth_system, config):
@@ -207,7 +215,7 @@ def _conduct_oauth_login(
                 service_name=service_name, error_message="Configuration error in this provider"
             )
 
-        (user_obj, err) = auth_system.link_user(lookup_value)
+        user_obj, err = auth_system.link_user(lookup_value)
         if err is not None:
             logger.debug("%s %s not found: %s", bound_field_name, lookup_value, err)
             msg = "%s %s not found in backing auth system" % (bound_field_name, lookup_value)
