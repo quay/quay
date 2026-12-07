@@ -69,6 +69,13 @@ Key behaviors:
 - **Container-local**: Like all `ConfigUserManager` state, synced status lives in shared memory within a single container. In multi-replica deployments, a login handled by one pod updates only that pod's state. Other replicas will update when the same user logs in through them. This differs from `LDAP_SUPERUSER_FILTER`, which queries the directory on each `is_superuser()` call and therefore resolves consistently across all replicas without requiring a login on each one
 - **Graceful no-op**: If `SUPERUSER_GROUP` is not configured, or if group claims are absent from the token, no sync occurs
 
+## OIDC Group sync when internal auth set to "Database"
+With new changes, OIDC group sync works when internal auth is set to `Database` with the following caveats:
+- Super-user sync: disabled, it still requires `AUTHENTICATION_TYPE: OIDC`
+- `FEATURE_TEAM_SYNCING` must be enabled and `PREFERRED_GROUP_CLAIM_NAME` must be present in the OIDC configuration.
+- Group syncing works only for the first defined OIDC login provider (logins through outhers do not change team membership). A follow-up PR should enable OIDC syncs across all defined OIDC providers but will most likely require database scheme change because we need some way to track to which OIDC provider a specific group belongs to.
+- IdP is now called when team members page loads and fails softly (does not raise an internal server error).
+
 ## Keycloak Setup
 
 To include group claims in the OIDC token:
