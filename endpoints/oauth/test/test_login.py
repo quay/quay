@@ -1,4 +1,5 @@
 import pytest
+from mock import patch
 
 # Import app before data.users: data.users -> externaloidc -> app -> data.users is circular
 # when data.users is imported first (e.g. running this file on its own).
