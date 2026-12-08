@@ -67,7 +67,7 @@ Key behaviors:
 - **Cross-process visibility**: `ConfigUserManager` uses `multiprocessing.sharedctypes.Array`, which is allocated before gunicorn forks workers — all workers see updates immediately
 - **Login-time only**: Status is synced at login. If a user is removed from the OIDC group, the change takes effect on their next login
 - **Container-local**: Like all `ConfigUserManager` state, synced status lives in shared memory within a single container. In multi-replica deployments, a login handled by one pod updates only that pod's state. Other replicas will update when the same user logs in through them. This differs from `LDAP_SUPERUSER_FILTER`, which queries the directory on each `is_superuser()` call and therefore resolves consistently across all replicas without requiring a login on each one
-- **Graceful no-op**: If `SUPERUSER_GROUP` is not configured, or if group claims are absent from the token, no sync occurs
+- **Graceful no-op**: If `SUPERUSER_GROUP` is not configured, or if the group claim is absent from the userinfo response (or ID token, when there is no userinfo endpoint), no sync occurs
 
 ## OIDC Team Sync with `AUTHENTICATION_TYPE: Database`
 OIDC group sync also works when internal auth is set to `Database` and an OIDC service is configured:
@@ -85,12 +85,16 @@ OIDC_LOGIN_CONFIG:
 ```
 
 Behaviour:
-- **Requirements**: `FEATURE_TEAM_SYNCING` must be set to `true`
-- **Single provider**: Group sync only works against the **first** OIDC provider that is configured. Logins through other OIDC providers should leave team membership unchanged.
-- **Membership is login driven**: Team sync (addition/removal of users) happens on user login based on the group membership provided by the OIDC provider. Enabling team sync on a team removes all the current team members. Manual team membership change on synced teams is not allowed. Robot account membership remains unchanged. If the `FEATURE_TEAM_SYNCING` is turned off at any point, team permissions remain the same as they were. Finally, if the group claim name is missing from the OIDC token with `FEATURE_TEAM_SYNCING: true`, group membership remains unchanged and users who are already synced to their teams do not lose team membership.
-- **Config validation**: Sync config must contain a non-empty `group_name`, otherwise a `400 Bad Request` is returned and group membership remains the same.
-- **No superuser sync**: `SUPERUSER_GROUP` and `GLOBAL_READONLY_SUPERUSER_GROUP` are ignored, super user are nnly synced and added to the user manager if `AUTHENTICATION_TYPE` is set to `OIDC`. For `Database`, use `SUPER_USERS/GLOBAL_READONLY_SUPER_USERS` from the `config.yaml` file.
-- **IdP Dependency**: The team members page calls teh OIDC discovery to show the issuer domain. If the identity provider is unavailable, the page still loads without it.
+- **Requirements**: `FEATURE_TEAM_SYNCING: true` and `PREFERRED_GROUP_CLAIM_NAME` set on the OIDC login service
+- **Single provider**: Group sync only works against the **first** configured OIDC provider. Logins through other OIDC providers leave team membership unchanged.
+- **Group claim source**: groups are read from the userinfo response when the provider has a userinfo endpoint, otherwise from the ID token. The two are not merged.
+- **Membership is login-driven**: users are added to or removed from synced teams when they log in through the sync provider, based on the configured group claim. Enabling sync on a team removes all current user members; robot accounts are kept.
+- **Missing vs. empty claim**: if the configured claim is absent from the source above, sync is skipped for that login and membership is unchanged. If the claim is present but empty (`[]`), the user is removed from all OIDC-synced teams.
+- **Manual changes**: while `FEATURE_TEAM_SYNCING` is enabled, adding, inviting, or removing users on a synced team returns 400; robot accounts can still be added and removed.
+- **Disabling `FEATURE_TEAM_SYNCING`**: login-time sync stops, current members stay as they are, and manual membership changes are allowed again. Existing team sync records are kept, so syncing resumes when the flag is re-enabled.
+- **Config validation**: the sync config must contain a non-empty string `group_name`, otherwise a `400 Bad Request` is returned and team membership is unchanged.
+- **No superuser sync**: `SUPERUSER_GROUP` and `GLOBAL_READONLY_SUPERUSER_GROUP` are ignored; superusers are only synced when `AUTHENTICATION_TYPE` is `OIDC`. For `Database`, use `SUPER_USERS` / `GLOBAL_READONLY_SUPER_USERS` in `config.yaml`.
+- **IdP dependency**: the team members page calls OIDC discovery to show the issuer domain. If the identity provider is unavailable, the page still loads without it.
 
 Resolution lives in `UserAuthentication.team_sync_backend` / `team_sync_service` / `team_sync_login_service` (`data/users/__init__.py`); group sync logic is in `data/users/oidc_team_sync.py`
 
