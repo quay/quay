@@ -80,7 +80,7 @@ export async function collectJaegerSpans(
 
   const url = `${queryUrl}/api/traces/${traceId}`;
   const deadline = Date.now() + deadlineMs;
-  const noSpansReason = `no spans for trace ${traceId} (likely cause: requests made without the per-test traceparent header, e.g. a spec-local request context, are not attributable)`;
+  const noSpansReason = `no spans for trace ${traceId} (likely cause: requests made without the per-test traceparent header, e.g. a context created in beforeAll/afterAll or a worker-scoped context, are not attributable)`;
   let lastReason = noSpansReason;
 
   for (;;) {
@@ -88,7 +88,10 @@ export async function collectJaegerSpans(
       const res = await fetchFn(url, {
         signal: AbortSignal.timeout(attemptTimeoutMs),
       });
-      if (!res.ok) {
+      if (res.status === 404) {
+        // Jaeger answers 404 for a trace id it has no spans for
+        lastReason = noSpansReason;
+      } else if (!res.ok) {
         lastReason = `jaeger query failed: ${res.status} ${res.statusText}`;
       } else {
         const body = await res.text();
