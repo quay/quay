@@ -796,6 +796,35 @@ PY
     assert_eq "1" "$(printf '%s' "$attachments" | jq '[.[] | select(.reason == "attachment check cap exceeded")] | length')" "exactly one attachment is capped out"
 }
 
+# --- an attachment_status_map over the 128 KiB per-argument exec limit still
+# reaches the report ---
+test_attachment_status_map_over_arg_limit() {
+  local root artifacts_dir step_dir long
+  root="$(new_fixture_root)"
+  trap '[ -n "${artifacts_dir:-}" ] && rm -rf "$artifacts_dir"' RETURN
+  write_prowjob "$root"
+
+  step_dir="$root/$GCS_BASE_REL/artifacts/quay-test-e2e/artifacts"
+  mkdir -p "$step_dir"
+  long="$(printf '%*s' 250 '' | tr ' ' 'x')"
+  jq -n --arg long "$long" '{
+    config: {workers: 1},
+    suites: [{specs: [{title: "big map", file: "big.spec.ts", line: 1, tests: [{
+      projectName: "chromium", status: "unexpected",
+      results: [{retry: 0, status: "failed", duration: 10, errors: [{message: "failure"}],
+        attachments: [range(250) | {name: "screenshot", path: "/work/test-results/\($long)/\($long)-\(.).png"}]}]
+    }]}]}],
+    stats: {expected: 0, unexpected: 1, flaky: 0, skipped: 0, duration: 10, startTime: "2026-01-01T00:00:00.000Z"},
+    errors: []
+  }' >"$step_dir/results.json"
+
+  run_collector "$root"
+  artifacts_dir="$(printf '%s' "$COLLECTOR_STDOUT" | jq -r '.artifacts_dir')"
+
+  assert_eq "0" "$COLLECTOR_RC" "exit code" &&
+    assert_eq "250" "$(printf '%s' "$COLLECTOR_STDOUT" | jq '.failed[0].attempts[0].attachments | length')" "all 250 attachments are reported"
+}
+
 # --- a builder-diagnostics key with an unsafe (non-flat) name is reported
 # unavailable, never written outside dest_dir ---
 test_builder_diagnostics_unsafe_key_name() {
