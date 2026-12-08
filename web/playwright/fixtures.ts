@@ -51,6 +51,10 @@ import {
   TraceContext,
 } from './utils/failure-artifacts';
 import {proxyOptionFromEnv} from './utils/proxy';
+import {
+  installTraceparentPatch,
+  patchBrowserNewContext,
+} from './utils/trace-context';
 
 // Proxy for standalone APIRequestContexts created below. These do not inherit
 // `use.proxy` from the config, so when Quay is reachable only through a proxy
@@ -1296,6 +1300,10 @@ type TestFixtures = {
   // Auto-fixture: attaches Jaeger spans to the test report on failure
   // (runs automatically)
   _autoFailureArtifacts: void;
+
+  // Auto-fixture: every browser/API request context created during the test
+  // carries its traceparent (runs automatically)
+  _autoTraceparent: void;
 };
 
 /**
@@ -1328,6 +1336,16 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   // =========================================================================
   // Worker-scoped fixtures (created once per worker)
   // =========================================================================
+
+  // Every browser.newContext() made during a test, the built-in context/page
+  // included, carries that test's traceparent (see _autoTraceparent).
+  browser: [
+    async ({browser}, use) => {
+      patchBrowserNewContext(browser);
+      await use(browser);
+    },
+    {scope: 'worker'},
+  ],
 
   userContext: [
     async ({browser, cachedQuayConfig}, use) => {
@@ -1744,8 +1762,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   },
 
   // Built-in request context overridden so raw API calls carry the per-test
-  // traceparent (needed for server-span collection on failure); specs must
-  // use this fixture instead of playwright.request.newContext. Only
+  // traceparent (needed for server-span collection on failure); contexts a
+  // spec creates itself get it from _autoTraceparent. Only
   // forwards baseURL/ignoreHTTPSErrors/traceparent, not other context
   // options (e.g. devices['Desktop Chrome']'s userAgent); harmless while no
   // test.use() overrides contextOptions in this suite.
@@ -1936,6 +1954,28 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         // attachFailureArtifacts never throws -- it handles its own
         // best-effort diagnostics internally.
         await attachFailureArtifacts(testInfo, traceparent);
+      }
+    },
+    {auto: true},
+  ],
+
+  /**
+   * Adds this test's traceparent to every browser.newContext() (through the
+   * worker-scoped browser override) and playwright.request.newContext() call
+   * made while it runs, including the built-in context/page fixtures, so
+   * specs need not pass the header. Depends on no browser, so API-only tests
+   * launch none. Not active in beforeAll/afterAll, where no test trace exists.
+   */
+  _autoTraceparent: [
+    async ({playwright, traceparent}, use) => {
+      const restore = installTraceparentPatch(
+        playwright.request,
+        traceparent.traceparent,
+      );
+      try {
+        await use();
+      } finally {
+        await restore();
       }
     },
     {auto: true},
