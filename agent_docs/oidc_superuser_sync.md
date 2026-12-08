@@ -87,21 +87,12 @@ OIDC_LOGIN_CONFIG:
 Behaviour:
 - **Requirements**: `FEATURE_TEAM_SYNCING` must be set to `true`
 - **Single provider**: Group sync only works against the **first** OIDC provider that is configured. Logins through other OIDC providers should leave team membership unchanged.
-- **Membership is login driven**: Team sync (addition/removal of users) happens on user login based on the group membership provided by the OIDC provider. Enabling team sync on a team removes all the current team members.
+- **Membership is login driven**: Team sync (addition/removal of users) happens on user login based on the group membership provided by the OIDC provider. Enabling team sync on a team removes all the current team members. Robot account membership remains unchanged.
 - **Config validation**: Sync config must contain a non-empty `group_name`, otherwise a `400 Bad Request` is returned and group membership remains the same.
 - **No superuser sync**: `SUPERUSER_GROUP` and `GLOBAL_READONLY_SUPERUSER_GROUP` are ignored, super user are nnly synced and added to the user manager if `AUTHENTICATION_TYPE` is set to `OIDC`. For `Database`, use `SUPER_USERS/GLOBAL_READONLY_SUPER_USERS` from the `config.yaml` file.
 - **IdP Dependency**: The team members page calls teh OIDC discovery to show the issuer domain. If the identity provider is unavailable, the page still loads without it.
 
 Resolution lives in `UserAuthentication.team_sync_backend` / `team_sync_service` / `team_sync_login_service` (`data/users/__init__.py`); group sync logic is in `data/users/oidc_team_sync.py`
-
-- Super-user sync: disabled, it still requires `AUTHENTICATION_TYPE: OIDC`
-- `FEATURE_TEAM_SYNCING` must be enabled and `PREFERRED_GROUP_CLAIM_NAME` must be present in the OIDC configuration.
-- Group syncing works only for the first defined OIDC login provider (logins through others do not change team membership).
-- IdP is now called when team members page loads and fails softly (does not raise an internal server error).
-- Enabling team sync removes all current members from the team. Membership is readded on subsequent logins.
-- `group_name` must be a non-empty string, otherwise a request gets a `400` back.
-- Manual member changes are blocked on synced teams (robots are still allowed).
-- When `FEATURE_TEAM_SYNCING` is off,
 
 ## Keycloak Setup
 
