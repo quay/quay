@@ -109,12 +109,17 @@ objects:
             fi
             exec envoy $ARGS
           lifecycle:
+            # 1. healthcheck/fail: the ALB health check (/health/alb, Envoy
+            #    health_check filter) returns 503, so the ALB stops sending to
+            #    this node (10s x 2 checks) while Envoy still accepts.
+            # 2. After 30s, drain listeners (--drain-time-s 30), then exit.
+            # Same pattern as quay-app's /tmp/quay-drain (#7793).
             preStop:
               exec:
                 command:
                 - "/bin/sh"
                 - "-c"
-                - "curl -sf --max-time 10 -X POST http://localhost:9901/drain_listeners?graceful ; sleep 45"
+                - "curl -sf --max-time 10 -X POST http://localhost:9901/healthcheck/fail ; sleep 30 ; curl -sf --max-time 10 -X POST http://localhost:9901/drain_listeners?graceful ; sleep 30"
           env:
           - name: ENVOY_LOG_LEVEL
             value: "${ENVOY_LOG_LEVEL}"
@@ -131,17 +136,24 @@ objects:
           - name: tls
             mountPath: /etc/envoy/tls
             readOnly: true
+          # /ready returns 503 (DRAINING) after healthcheck/fail. Treat DRAINING
+          # as healthy so the pod is not restarted or marked not serving while
+          # it drains; only the ALB check should fail during preStop.
           livenessProbe:
-            httpGet:
-              path: /ready
-              port: 9901
+            exec:
+              command:
+              - "/bin/sh"
+              - "-c"
+              - "curl -s --max-time 2 http://localhost:9901/ready | grep -qE '^(LIVE|DRAINING)$'"
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 3
           readinessProbe:
-            httpGet:
-              path: /ready
-              port: 9901
+            exec:
+              command:
+              - "/bin/sh"
+              - "-c"
+              - "curl -s --max-time 2 http://localhost:9901/ready | grep -qE '^(LIVE|DRAINING)$'"
             initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3
