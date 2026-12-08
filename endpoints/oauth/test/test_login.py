@@ -513,7 +513,7 @@ def _oidc_login(
             lid,
             username,
             f"{username}@example.com",
-            additional_login_info={"groups": groups},
+            additional_login_info={} if groups is None else {"groups": groups},
         )
 
 
@@ -569,6 +569,37 @@ def test_oidc_login_removes_user_from_team_when_group_missing(app):
     assert result.error_message is None
     assert result.user_obj.id == user.id
     assert "oidcuser" not in _team_member_names(synced_team)
+
+
+def test_oidc_login_does_not_remove_user_from_team_when_group_claim_is_missing(app):
+    """
+    Verifies that users are not removed from teams if the group claim is not present in the
+    token.
+    """
+    oidc = _team_sync_oidc_service()
+    auth_system = _auth(DatabaseUsers(), "Database", [oidc])
+    synced_team = _oidc_synced_team("oidcsynced", "quay-devs")
+
+    # create a federated user in the database and add it to the team
+    user = model.user.create_federated_user(
+        "oidcuser", "oidcuser@example.com", oidc.service_id(), "oidc-sub-1", False
+    )
+    model.team.add_user_to_team(user, synced_team)
+    assert "oidcuser" in _team_member_names(synced_team)
+
+    # conduct login
+    result = _oidc_login(
+        app,
+        auth_system,
+        oidc,
+        "oidc-sub-1",
+        "oidcuser",
+        None,
+    )
+
+    assert result.error_message is None
+    assert result.user_obj.id == user.id
+    assert "oidcuser" in _team_member_names(synced_team)
 
 
 def test_oidc_login_via_other_provider_does_not_change_team(app):
