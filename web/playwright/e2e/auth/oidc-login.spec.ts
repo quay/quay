@@ -19,9 +19,13 @@ async function loginViaKeycloak(page: Page, quayConfig: QuayConfig) {
   }
 
   await page.waitForURL(/.*realms\/quay.*/, {timeout: 15000});
-  await page.fill('#username', TEST_USERS_OIDC.user.username);
-  await page.fill('#password', TEST_USERS_OIDC.user.password);
-  await page.click('#kc-login');
+  await page
+    .getByLabel('Username or email', {exact: true})
+    .fill(TEST_USERS_OIDC.user.username);
+  await page
+    .getByLabel('Password', {exact: true})
+    .fill(TEST_USERS_OIDC.user.password);
+  await page.getByRole('button', {name: 'Sign In', exact: true}).click();
 
   await page.waitForURL(
     (url) =>
