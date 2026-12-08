@@ -22,8 +22,13 @@ import {getV2Token} from '../../utils/api/auth';
 import {pushImage, orasAttach, isOrasAvailable} from '../../utils/container';
 import {API_URL} from '../../utils/config';
 
-const DOCKER_MANIFEST_V2 =
-  'application/vnd.docker.distribution.manifest.v2+json';
+// quay.io/prometheus/busybox:latest is an OCI image. Accept that manifest
+// type as well as schema 2 so Quay returns the stored manifest. A schema
+// 2-only request is rewritten to schema 1, which has no layers or config.
+const DOCKER_MANIFEST_V2 = [
+  'application/vnd.docker.distribution.manifest.v2+json',
+  'application/vnd.oci.image.manifest.v1+json',
+].join(', ');
 
 test.describe('V2 Registry API', {tag: ['@api', '@v2', '@container']}, () => {
   // Tests share state (orgName, repoName, manifestDigest) and must run

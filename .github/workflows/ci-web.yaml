@@ -188,6 +188,28 @@ jobs:
         with:
           persist-credentials: false
 
+      # quay-builder still requests Docker API 1.25. Docker 29 rejects every
+      # API below 1.40, so builds stay in "building" until the test times out.
+      - name: Allow quay-builder Docker API
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          path = "/etc/docker/daemon.json"
+          cfg = {}
+          if os.path.exists(path) and os.path.getsize(path):
+              with open(path) as fh:
+                  cfg = json.load(fh)
+          cfg["min-api-version"] = "1.24"
+          with open("/tmp/docker-daemon.json", "w") as fh:
+              json.dump(cfg, fh)
+          PY
+          sudo mkdir -p /etc/docker
+          sudo mv /tmp/docker-daemon.json /etc/docker/daemon.json
+          sudo systemctl restart docker
+          timeout 60 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done'
+
       - name: Setup Quay
         uses: ./.github/actions/setup-quay
         with:
