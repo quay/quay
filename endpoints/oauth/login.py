@@ -19,6 +19,7 @@ from app import (
 )
 from auth.auth_context import get_authenticated_user
 from auth.decorators import require_session_login
+from auth.log import log_action
 from data import model
 from endpoints.common import common_login
 from endpoints.csrf import OAUTH_CSRF_TOKEN_NAME, csrf_protect, generate_csrf_token
@@ -204,6 +205,14 @@ def _perform_login(user_obj, service_name):
     """
     success, _ = common_login(user_obj.uuid)
     if success:
+        if app.config.get("ACTION_LOG_AUDIT_LOGINS"):
+            log_action(
+                "login_success",
+                user_obj.username,
+                {"type": "quayauth", "useragent": request.user_agent.string},
+                performer=user_obj,
+                performer_kind="user",
+            )
         if model.user.has_user_prompts(user_obj):
             return redirect(
                 url_for(

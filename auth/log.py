@@ -6,7 +6,9 @@ from data.logs_model import logs_model
 from util.request import sanitize_request_url
 
 
-def log_action(kind, user_or_orgname, metadata=None, repo=None, performer=None):
+def log_action(
+    kind, user_or_orgname, metadata=None, repo=None, performer=None, performer_kind=None
+):
     if not metadata:
         metadata = {}
 
@@ -14,7 +16,7 @@ def log_action(kind, user_or_orgname, metadata=None, repo=None, performer=None):
     extended_params = {}
     if app.config.get("FEATURE_EXTENDED_ACTION_LOGGING", False):
         # Use shared helper for consistent auth detection across all logging paths
-        auth_type, performer_kind = determine_auth_type_and_performer_kind()
+        auth_type, detected_performer_kind = determine_auth_type_and_performer_kind()
 
         # Capture user agent
         user_agent = None
@@ -32,7 +34,7 @@ def log_action(kind, user_or_orgname, metadata=None, repo=None, performer=None):
             "http_method": request.method,
             "auth_type": auth_type,
             "user_agent": user_agent,
-            "performer_kind": performer_kind,
+            "performer_kind": performer_kind or detected_performer_kind,
             "request_id": request_id,
             "x_forwarded_for": x_forwarded_for,
         }
