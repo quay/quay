@@ -333,10 +333,10 @@ objects:
         app: quay-rls
 parameters:
 - name: ENVOY_IMAGE
-  value: "docker.io/envoyproxy/envoy"
+  value: "registry.redhat.io/openshift-service-mesh/proxyv2-rhel9"
   displayName: Envoy container image
 - name: ENVOY_IMAGE_TAG
-  value: "v1.35-latest"
+  value: "2.6.11"
   displayName: Envoy image tag
 - name: ENVOY_REPLICAS
   value: "2"
