@@ -93,12 +93,15 @@ def get_sub_username_email_from_token(
             )
         else:
             groups = user_info.get(group_claim_name)
+            # if PREFERRED_GROUP_CLAIM_NAME is true but the token lacks the group claim, log and continue,
+            # rather than removing group membership
             if groups is None:
                 logger.warning(
                     "Configured OIDC group claim `%s` was not found in user info",
                     group_claim_name,
                 )
-            additional_info["groups"] = groups
+            else:
+                additional_info["groups"] = groups
 
     # Call the login service's get_user_id() method to extract user ID from token
     if login_service:
