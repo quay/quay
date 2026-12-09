@@ -1,25 +1,31 @@
 import hashlib
 import json
 import time
+from io import BytesIO
 from unittest.mock import Mock, patch
 
+import pytest
 from flask import url_for
 from playhouse.test_utils import count_queries
 
 from app import app as realapp
-from app import instance_keys
+from app import instance_keys, storage
 from auth.auth_context_type import ValidatedAuthContext
 from data import model
 from data.cache.impl import InMemoryDataModelCache
 from data.cache.test.test_cache import TEST_CACHE_CONFIG
+from data.database import Manifest
 from data.model.oci.tag import set_tag_immutable
 from data.registry_model import registry_model
+from data.registry_model.blobuploader import BlobUploadSettings, upload_blob
+from digest.digest_tools import sha256_digest
 from endpoints.test.shared import conduct_call, toggle_feature
 from image.docker.schema2.test.test_config import (
     CONFIG_BYTES,
     CONFIG_DIGEST,
     CONFIG_SIZE,
 )
+from image.oci import OCI_IMAGE_CONFIG_CONTENT_TYPE, OCI_IMAGE_MANIFEST_CONTENT_TYPE
 from test.fixtures import *  # noqa: F401, F403
 from util.security.registry_jwt import build_context_and_subject, generate_bearer_token
 
@@ -678,3 +684,147 @@ def test_manifest_deletion_doesnt_return_stale_results(client, app):
         # load response
         response_data = json.loads(rv.data)
         assert "latest" not in response_data["tags"]
+
+
+NON_IMAGE_CONFIG = {"schemaVersion": "v1", "kind": "fbc-example", "entries": ["a", "b"]}
+IMAGE_CONFIG = {
+    "architecture": "amd64",
+    "os": "linux",
+    "rootfs": {"type": "layers", "diff_ids": []},
+}
+IMAGE_CONFIG_WITH_NULL_LABEL = {**IMAGE_CONFIG, "config": {"Labels": {"some_label": None}}}
+
+
+def _push_headers():
+    user = model.user.get_user("devtable")
+    access = [
+        {
+            "type": "repository",
+            "name": "devtable/simple",
+            "actions": ["pull", "push"],
+        },
+    ]
+    context, subject = build_context_and_subject(ValidatedAuthContext(user=user))
+    token = generate_bearer_token(
+        realapp.config["SERVER_HOSTNAME"],
+        subject,
+        context,
+        access,
+        600,
+        instance_keys,
+    )
+    # we cannot send it through conduct_call as it overwrites Content-type with application/json,
+    # so we return header information back directly.
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+    }
+    return headers
+
+
+def _upload(repo_ref, content):
+    app_config = {"TESTING": True}
+    with upload_blob(repo_ref, storage, BlobUploadSettings(500, 500)) as upload:
+        upload.upload_chunk(app_config, BytesIO(content))
+        blob = upload.commit_to_blob(app_config)
+    return blob
+
+
+def _oci_manifest(repo_ref, config, config_media_type, annotations=None):
+    config_blob = _upload(repo_ref, json.dumps(config).encode("utf-8"))
+    layer_blob = _upload(repo_ref, b"hello\n")
+
+    manifest = {
+        "schemaVersion": 2,
+        "mediaType": OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+        "config": {
+            "mediaType": config_media_type,
+            "digest": config_blob.digest,
+            "size": config_blob.compressed_size,
+        },
+        "layers": [
+            {
+                "mediaType": "application/vnd.oci.image.layer.v1.tar",
+                "digest": layer_blob.digest,
+                "size": layer_blob.compressed_size,
+            },
+        ],
+    }
+
+    if annotations is not None:
+        manifest["annotations"] = annotations
+
+    return json.dumps(manifest).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("config", "annotations", "expected_status", "expected_message"),
+    [
+        pytest.param(
+            NON_IMAGE_CONFIG,
+            None,
+            400,
+            "config data does not match schema: 'rootfs' is a required property",
+            id="non-image-config-labelled-as-image-config",
+        ),
+        pytest.param(
+            IMAGE_CONFIG_WITH_NULL_LABEL,
+            None,
+            400,
+            "label values must be strings: some_label",
+            id="null-config-label",
+        ),
+        pytest.param(
+            IMAGE_CONFIG,
+            {"com.example.count": 1},
+            400,
+            "label values must be strings: com.example.count",
+            id="non-string-annotation",
+        ),
+        pytest.param(
+            IMAGE_CONFIG,
+            {"proper_label": "value"},
+            201,
+            "Ok",
+            id="manifest-properly-formatted-and-accepted-happy-path",
+        ),
+    ],
+)
+def test_validate_oci_manifest_push_with_different_config_layers(
+    config, annotations, expected_status, expected_message, client, app
+):
+    """
+    Verifies that the push of a malformed manifest is rejected during validation and before it's
+    written into the database.
+    """
+    repo_ref = registry_model.lookup_repository("devtable", "simple")
+    manifest_bytes = _oci_manifest(repo_ref, config, OCI_IMAGE_CONFIG_CONTENT_TYPE, annotations)
+    manifest_digest = sha256_digest(manifest_bytes)
+
+    rv = client.put(
+        url_for(
+            "v2.write_manifest_by_tagname", repository="devtable/simple", manifest_ref="rejected"
+        ),
+        data=manifest_bytes,
+        headers=_push_headers(),
+    )
+
+    # verify that the request is rejected
+    assert rv.status_code == expected_status, rv.data
+    if rv.status_code != 201:
+        error = json.loads(rv.data)["errors"][0]
+        assert error["code"] == "MANIFEST_INVALID"
+        assert expected_message in error["detail"]["message"]
+        assert "Failed validating" not in error["detail"]["message"]
+
+        # manifest was not written so we should not have a tag or a manifest row
+        assert not Manifest.select().where(Manifest.digest == manifest_digest).exists()
+        assert registry_model.get_repo_tag(repo_ref, "rejected") is None
+
+    if rv.status_code == 201:
+        assert rv.data == b"OK"
+        assert rv.headers["Docker-Content-Digest"] == manifest_digest
+        assert Manifest.select().where(Manifest.digest == manifest_digest).exists()
+        tag = registry_model.get_repo_tag(repo_ref, "rejected")
+        assert tag is not None
+        assert tag.manifest_digest == manifest_digest

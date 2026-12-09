@@ -58,7 +58,7 @@ from image.oci import (
     OCI_IMAGE_TAR_GZIP_LAYER_CONTENT_TYPE,
     OCI_IMAGE_TAR_GZIP_NON_DISTRIBUTABLE_LAYER_CONTENT_TYPE,
 )
-from image.oci.config import OCIConfig
+from image.oci.config import MalformedConfig, OCIConfig
 from image.oci.descriptor import get_descriptor_schema
 from image.shared import ManifestException
 from image.shared.interfaces import ManifestInterface
@@ -181,7 +181,10 @@ class OCIManifest(ManifestInterface):
 
         Raises a ManifestException on failure.
         """
-        # Nothing to validate.
+        if self.is_image_manifest:
+            # Only image manifests carry an image config; artifacts with their own config media type
+            # are not parsed. Validating here rejects a bad config before the manifest is written.
+            self._get_built_config(content_retriever)
 
     @property
     def is_manifest_list(self):
@@ -298,7 +301,7 @@ class OCIManifest(ManifestInterface):
         Returns the layers of this manifest, from base to leaf or None if this kind of manifest does
         not support layers.
         """
-        if not self.is_image_manifest:
+        if not self.is_image_manifest or self._get_built_config_or_none(content_retriever) is None:
             for filesystem_layer in self.filesystem_layers:
                 yield ManifestImageLayer(
                     layer_id=str(filesystem_layer.digest),
@@ -478,9 +481,9 @@ class OCIManifest(ManifestInterface):
         if not self.is_image_manifest:
             return False
 
-        schema2_config = self._get_built_config(content_retriever)
+        schema2_config = self._get_built_config_or_none(content_retriever)
         if schema2_config is None:
-            return None
+            return False
 
         return schema2_config.has_empty_layer
 
@@ -501,6 +504,24 @@ class OCIManifest(ManifestInterface):
             v1_builder.add_layer(str(layer.blob_digest), json.dumps(v1_compatibility))
 
         return v1_builder
+
+    def _get_built_config_or_none(self, content_retriever):
+        """
+        Returns the image config, or None if it doesn't match the image config schema.
+
+        For read paths only: a manifest stored before configs were validated at push time can
+        carry an invalid config and is then treated like an artifact. Push-time validation
+        (validate, get_manifest_labels) must call _get_built_config directly.
+        """
+        try:
+            return self._get_built_config(content_retriever)
+        except MalformedConfig as mc:
+            logger.warning(
+                "Manifest `%s` has an invalid image config; using its manifest layers only: %s",
+                self.digest,
+                mc,
+            )
+            return None
 
     def _get_built_config(self, content_retriever):
         assert self.is_image_manifest

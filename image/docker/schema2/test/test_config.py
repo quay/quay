@@ -135,3 +135,20 @@ def test_valid_config():
 EMPTY_CONFIG_BYTES = json.dumps({}).encode("utf-8")
 EMPTY_CONFIG_SIZE = len(EMPTY_CONFIG_BYTES)
 EMPTY_CONFIG_DIGEST = "sha256:" + hashlib.sha256(EMPTY_CONFIG_BYTES).hexdigest()
+
+
+def test_labels_with_null_config():
+    """
+    Verifies that we don't parse labels that have a null value.
+    """
+    config_json = json.dumps(
+        {
+            "architecture": "amd64",
+            "os": "linux",
+            "rootfs": {"type": "layers", "diff_ids": []},
+            "config": None,
+        },
+    )
+
+    config = DockerSchema2Config(Bytes.for_string_or_unicode(config_json))
+    assert config.labels == {}

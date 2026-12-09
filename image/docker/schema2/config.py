@@ -227,7 +227,7 @@ class DockerSchema2Config(object):
         """
         Returns a dictionary of all the labels defined in this configuration.
         """
-        return self._parsed.get("config", {}).get("Labels", {}) or {}
+        return (self._parsed.get("config") or {}).get("Labels") or {}
 
     @property
     def has_empty_layer(self):
