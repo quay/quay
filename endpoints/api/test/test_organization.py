@@ -2,6 +2,7 @@ from socket import gaierror
 from unittest.mock import MagicMock
 
 import pytest
+from httmock import HTTMock, response, urlmatch
 from mock import patch
 
 from app import app as realapp
@@ -264,6 +265,46 @@ class TestProxyCacheSSRFProtection:
                 body = {"upstream_registry": "10.0.0.1/myorg"}
                 resp = conduct_api_call(cl, OrganizationProxyCacheConfig, "POST", params, body, 400)
                 assert "not allowed" in resp.json.get("error_message", "")
+
+    def test_validate_with_malicious_realm_rejected(self, app):
+        """upstream_registry itself (docker.io) is fine; the upstream's WWW-Authenticate realm
+        is attacker-controlled and must be rejected - without ever contacting it - the same
+        way a malicious upstream_registry host would be."""
+        self._cleanup_proxy_cache_config("buynlarge")
+
+        malicious_realm_header = (
+            'Bearer realm="http://169.254.169.254/evil-token",service="registry.docker.io"'
+        )
+
+        @urlmatch(netloc=r"registry-1\.docker\.io")
+        def docker_v2_probe_malicious_realm(url, request):
+            if url.path in ("/v2", "/v2/"):
+                headers = {"www-authenticate": malicious_realm_header}
+                content = {
+                    "errors": [{"code": "UNAUTHORIZED", "message": "authentication required"}]
+                }
+                return response(401, content, headers, request=request)
+            return response(404, {"errors": [{"message": "not mocked"}]}, request=request)
+
+        @urlmatch(netloc=r"169\.254\.169\.254")
+        def fail_if_realm_contacted(url, request):
+            raise AssertionError("malicious realm must never be contacted")
+
+        with toggle_feature("PROXY_CACHE", True):
+            with patch(
+                "util.security.ssrf._getaddrinfo",
+                return_value=[(2, 1, 6, "", ("93.184.216.34", 0))],
+            ):
+                with HTTMock(fail_if_realm_contacted, docker_v2_probe_malicious_realm):
+                    with client_with_identity("devtable", app) as cl:
+                        params = {"orgname": "buynlarge"}
+                        body = {"upstream_registry": "docker.io"}
+                        resp = conduct_api_call(
+                            cl, ProxyCacheConfigValidation, "POST", params, body, 400
+                        )
+                        assert resp.json.get("error_message")
+
+        self._cleanup_proxy_cache_config("buynlarge")
 
 
 class TestProxyCacheProxyRouteSSRF:
