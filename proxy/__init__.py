@@ -4,8 +4,9 @@ Registries following the distribution spec are supported.
 """
 from __future__ import annotations
 
+import logging
 import re
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin, urlparse
 
 import requests
 from requests.exceptions import RequestException
@@ -13,7 +14,9 @@ from requests.exceptions import RequestException
 from app import app, model_cache
 from data.cache import cache_key
 from data.database import ProxyCacheConfig
-from util.security.ssrf import validate_external_registry_url
+from util.security.ssrf import _is_allowed, validate_external_registry_url
+
+logger = logging.getLogger(__name__)
 
 WWW_AUTHENTICATE_REGEX = re.compile(r'(\w+)[=] ?"?([^",]+)"?')
 TOKEN_VALIDITY_LIFETIME_S = 60 * 60  # 1 hour, in seconds - Quay's default
@@ -29,6 +32,23 @@ class UpstreamRegistryError(Exception):
             f"Quay organization credentials have insufficient rights to access it ({detail})"
         )
         super().__init__(msg)
+
+
+class UpstreamRealmBlockedError(UpstreamRegistryError):
+    """Raised when an SSRF check rejects an upstream-controlled target: the auth realm's
+    host or scheme, or a redirect hop from the /v2/ probe, token, manifest, or blob
+    requests. Kept distinct from UpstreamRegistryError so callers (e.g. the proxy cache
+    validation endpoint) can show admins a message that points at the real cause instead of
+    a generic "check your credentials" error.
+
+    `reason` distinguishes a blocked host ("host" - fixed by adding it to
+    SSRF_ALLOWED_HOSTS) from an insecure scheme ("scheme" - SSRF_ALLOWED_HOSTS doesn't help;
+    the upstream's external URL needs to be https, or the proxy cache needs `insecure` set).
+    """
+
+    def __init__(self, detail, reason="host"):
+        self.reason = reason
+        super().__init__(detail)
 
 
 def parse_www_auth(value: str) -> dict[str, str]:
@@ -99,7 +119,7 @@ class Proxy:
         headers = {}
         if media_types is not None:
             headers["Accept"] = ", ".join(media_types)
-        resp = self.head(url, headers=headers, allow_redirects=True)
+        resp = self.head(url, headers=headers)
         return resp.headers.get("docker-content-digest")
 
     def get_blob(self, digest: str):
@@ -109,14 +129,13 @@ class Proxy:
             headers={
                 "Accept-Encoding": "identity",
             },
-            allow_redirects=True,
             stream=True,
         )
         return resp
 
     def blob_exists(self, digest: str):
         url = f"{self.base_url}/v2/{self._repo}/blobs/{digest}"
-        resp = self.head(url, allow_redirects=True)
+        resp = self.head(url)
         return {
             "response": resp.text,
             "status": resp.status_code,
@@ -147,11 +166,104 @@ class Proxy:
             raise UpstreamRegistryError(resp.status_code)
         return resp
 
-    def _safe_request(self, request_func, *args, **kwargs):
-        try:
-            return request_func(*args, **kwargs)
-        except (RequestException, ConnectionError) as e:
-            raise UpstreamRegistryError(str(e))
+    # Defense in depth: requests' own default is 30. A proxied registry request legitimately
+    # redirecting this many times would be unusual.
+    MAX_REDIRECTS = 10
+    # Mirrors requests.Response.is_redirect's status codes. Checked explicitly against
+    # status_code/headers (rather than using resp.is_redirect) so this also behaves
+    # correctly against plain mocks in tests that don't set is_redirect.
+    _REDIRECT_STATUS_CODES = (301, 302, 303, 307, 308)
+
+    def _safe_request(self, request_func, url, *args, **kwargs):
+        """
+        Issues a request and resolves any redirect ourselves, one hop at a time, instead of
+        letting `requests` follow it: each hop's target is validated against the same SSRF
+        rules as the upstream registry and the auth realm before being requested. This covers
+        every outbound call made through this method - the /v2/ probe, the auth token
+        request, and manifest/blob requests - from one place, so a malicious or compromised
+        upstream can't use a redirect to reach an internal address, while legitimate
+        redirects (e.g. blobs served from a CDN) are still followed once their target passes
+        validation.
+
+        Any `allow_redirects` kwarg passed in is ignored: redirects are always resolved here.
+        """
+        kwargs["allow_redirects"] = False
+
+        current_url = url
+        for _ in range(self.MAX_REDIRECTS):
+            try:
+                resp = request_func(current_url, *args, **kwargs)
+            except (RequestException, ConnectionError) as e:
+                # Log the real failure server-side only. Returning str(e) to the client (as
+                # this used to) lets it tell refused/timeout/TLS/DNS failures apart, which
+                # turns the proxy cache into a precise internal port/host scanner.
+                logger.warning("Request to upstream registry %s failed: %s", self.base_url, e)
+                raise UpstreamRegistryError("failed to contact upstream registry")
+
+            if resp.status_code not in self._REDIRECT_STATUS_CODES:
+                return resp
+
+            location = resp.headers.get("location")
+            if not location:
+                return resp
+
+            target = urljoin(resp.url, location)
+            # See _skip_dns_check: same host as the validated upstream, or explicitly
+            # allowlisted. Any other host is resolved and checked the same way
+            # upstream_registry is checked when the proxy cache is configured, so a CDN or
+            # storage host that resolves to a private address, or only resolves via an egress
+            # proxy, must be added to SSRF_ALLOWED_HOSTS.
+            try:
+                validate_external_registry_url(
+                    target,
+                    resolve_dns=not self._skip_dns_check(target),
+                    allowed_hosts=app.config.get("SSRF_ALLOWED_HOSTS", []),
+                )
+            except ValueError as ve:
+                logger.warning(
+                    "Refusing to follow upstream redirect from %s to %s: %s",
+                    resp.url,
+                    target,
+                    ve,
+                )
+                resp.close()
+                raise UpstreamRealmBlockedError(
+                    "upstream redirected to an invalid or disallowed address"
+                )
+
+            # Match requests' own redirect behavior: don't carry stored credentials to a
+            # different host (or scheme/port) than the one they were sent to.
+            if self._session.should_strip_auth(resp.url, target):
+                headers = dict(kwargs.get("headers") or {})
+                headers["Authorization"] = None
+                kwargs["headers"] = headers
+                kwargs.pop("auth", None)
+
+            resp.close()
+            current_url = target
+
+        raise UpstreamRegistryError("too many redirects")
+
+    def _is_same_host_as_upstream(self, url: str) -> bool:
+        return (urlparse(url).hostname or "").lower() == (
+            urlparse(self.base_url).hostname or ""
+        ).lower()
+
+    def _skip_dns_check(self, url: str) -> bool:
+        """
+        Whether a realm or redirect target can be validated without a live DNS lookup
+        (IP-literal and blocked-hostname checks still run either way):
+
+        - it is on the same host as the upstream registry, which was already validated; or
+        - its hostname is explicitly listed in SSRF_ALLOWED_HOSTS. An allowlisted name is
+          accepted whatever it resolves to, so the lookup can only fail for a host that
+          doesn't resolve locally, e.g. one only reachable through an egress proxy. Skipping
+          it keeps SSRF_ALLOWED_HOSTS usable as the fix for those hosts.
+        """
+        if self._is_same_host_as_upstream(url):
+            return True
+        hostname = urlparse(url).hostname or ""
+        return _is_allowed(hostname, None, app.config.get("SSRF_ALLOWED_HOSTS", []))
 
     def _credentials(self) -> tuple[str, str] | None:
         auth = None
@@ -193,6 +305,58 @@ class Proxy:
             requests.auth.HTTPBasicAuth(auth[0], auth[1])(self._session)
             return
 
+        if not realm:
+            raise UpstreamRegistryError("upstream did not provide a valid authentication realm")
+
+        # Require an HTTPS realm unless the upstream itself was configured as insecure (http).
+        # An https upstream returning an http realm would make us send the stored Basic Auth
+        # credentials in cleartext over the network.
+        if urlparse(realm).scheme != "https" and not self._config.insecure:
+            logger.warning(
+                "Refusing insecure (non-HTTPS) authentication realm from %s: %s",
+                self.base_url,
+                realm,
+            )
+            raise UpstreamRealmBlockedError(
+                "upstream provided an authentication realm using an insecure scheme",
+                reason="scheme",
+            )
+
+        # The upstream registry controls `realm` (it can be any URL, pointing anywhere).
+        # Validate it the same way upstream_registry itself is validated at config time
+        # (endpoints/api/organization.py::_validate_upstream_registry), before sending our
+        # stored credentials to it. Without this, a malicious or compromised upstream could
+        # redirect the token request to an arbitrary internal address (requests drops the
+        # Authorization header on a cross-host/port redirect, so credentials themselves
+        # wouldn't follow it there - but the request, and a forged token response, would).
+        #
+        # A realm on the same host as the upstream registry itself (the common case: most
+        # registries serve auth from their own host) is checked with resolve_dns=False, like
+        # the constructor's check of upstream_registry - that host was already validated with
+        # a live DNS lookup there, and re-resolving it here could flip the result if DNS
+        # changed since, or need the host in SSRF_ALLOWED_HOSTS even though we already trust it.
+        #
+        # A realm on a different host (e.g. Docker Hub's auth.docker.io, or a GitLab/Harbor
+        # auth host) is resolved and checked like upstream_registry is at config time, unless
+        # it is in SSRF_ALLOWED_HOSTS (see _skip_dns_check). If it resolves to a private
+        # address, or only resolves via an egress proxy, it must be added to
+        # SSRF_ALLOWED_HOSTS - a behavior change for those upstreams.
+        try:
+            validate_external_registry_url(
+                realm,
+                resolve_dns=not self._skip_dns_check(realm),
+                allowed_hosts=app.config.get("SSRF_ALLOWED_HOSTS", []),
+            )
+        except ValueError as ve:
+            logger.warning(
+                "Refusing to follow upstream-supplied auth realm for %s: %s",
+                self.base_url,
+                ve,
+            )
+            raise UpstreamRealmBlockedError(
+                "upstream provided an invalid or disallowed authentication realm"
+            )
+
         params = {}
         if service is not None:
             params["service"] = service
@@ -207,6 +371,10 @@ class Proxy:
         basic_auth = None
         if auth is not None:
             basic_auth = requests.auth.HTTPBasicAuth(auth[0], auth[1])
+        # Any redirect from here is validated hop-by-hop in _safe_request, so a validly-
+        # allowed realm can't be used to 302 the token request to a private/internal address.
+        # This also lets a legitimate realm that 3xx's (e.g. http->https) succeed instead of
+        # failing hard.
         resp = self._safe_request(self._session.get, auth_url, auth=basic_auth)
 
         # ignore fetching a token when validating proxy cache config to allow anonymous pulls from registries,
@@ -218,7 +386,7 @@ class Proxy:
         ):
             return
 
-        if not resp.ok:
+        if not (200 <= resp.status_code < 300):
             raise UpstreamRegistryError(
                 f"Failed to get token from: '{realm}', with status code: {resp.status_code}"
             )
