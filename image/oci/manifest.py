@@ -62,6 +62,7 @@ from image.oci.config import MalformedConfig, OCIConfig
 from image.oci.descriptor import get_descriptor_schema
 from image.shared import ManifestException
 from image.shared.interfaces import ManifestInterface
+from image.shared.schemautil import non_string_value_keys
 from image.shared.types import ManifestImageLayer
 from util.bytes import Bytes
 
@@ -184,7 +185,19 @@ class OCIManifest(ManifestInterface):
         if self.is_image_manifest:
             # Only image manifests carry an image config; artifacts with their own config media type
             # are not parsed. Validating here rejects a bad config before the manifest is written.
-            self._get_built_config(content_retriever)
+            built_config = self._get_built_config(content_retriever)
+
+            # check config labels on their own: annotations override them in get_manifest_labels
+            # and would hide an invalid value.
+            invalid_keys = non_string_value_keys(built_config.labels)
+            if invalid_keys:
+                msg = f"config label values must be strings: {', '.join(invalid_keys)}"
+                raise MalformedOCIManifest(msg)
+
+        invalid_keys = non_string_value_keys(self.annotations)
+        if invalid_keys:
+            msg = f"annotation values must be strings: {', '.join(invalid_keys)}"
+            raise MalformedOCIManifest(msg)
 
     @property
     def is_manifest_list(self):

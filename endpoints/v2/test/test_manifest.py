@@ -2,6 +2,7 @@ import hashlib
 import json
 import time
 from io import BytesIO
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -25,7 +26,11 @@ from image.docker.schema2.test.test_config import (
     CONFIG_DIGEST,
     CONFIG_SIZE,
 )
-from image.oci import OCI_IMAGE_CONFIG_CONTENT_TYPE, OCI_IMAGE_MANIFEST_CONTENT_TYPE
+from image.oci import (
+    OCI_IMAGE_CONFIG_CONTENT_TYPE,
+    OCI_IMAGE_INDEX_CONTENT_TYPE,
+    OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+)
 from test.fixtures import *  # noqa: F401, F403
 from util.security.registry_jwt import build_context_and_subject, generate_bearer_token
 
@@ -687,7 +692,7 @@ def test_manifest_deletion_doesnt_return_stale_results(client, app):
 
 
 NON_IMAGE_CONFIG = {"schemaVersion": "v1", "kind": "fbc-example", "entries": ["a", "b"]}
-IMAGE_CONFIG = {
+IMAGE_CONFIG: dict[str, Any] = {
     "architecture": "amd64",
     "os": "linux",
     "rootfs": {"type": "layers", "diff_ids": []},
@@ -771,15 +776,22 @@ def _oci_manifest(repo_ref, config, config_media_type, annotations=None):
             IMAGE_CONFIG_WITH_NULL_LABEL,
             None,
             400,
-            "label values must be strings: some_label",
+            "config label values must be strings: some_label",
             id="null-config-label",
         ),
         pytest.param(
             IMAGE_CONFIG,
             {"com.example.count": 1},
             400,
-            "label values must be strings: com.example.count",
+            "annotation values must be strings: com.example.count",
             id="non-string-annotation",
+        ),
+        pytest.param(
+            IMAGE_CONFIG_WITH_NULL_LABEL,
+            {"some_label": "ok"},
+            400,
+            "config label values must be strings: some_label",
+            id="null-config-label-overridden-by-annotation",
         ),
         pytest.param(
             IMAGE_CONFIG,
@@ -828,3 +840,35 @@ def test_validate_oci_manifest_push_with_different_config_layers(
         tag = registry_model.get_repo_tag(repo_ref, "rejected")
         assert tag is not None
         assert tag.manifest_digest == manifest_digest
+
+
+def test_push_oci_index_with_non_string_annotation_is_rejected(client, app):
+    """
+    Verifies that an OCI index with a non-string annotation is rejected by the registry.
+    """
+    repo_ref = registry_model.lookup_repository("devtable", "simple")
+    index_bytes = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": OCI_IMAGE_INDEX_CONTENT_TYPE,
+            "manifests": [],
+            "annotations": {"x": 123},
+        },
+    ).encode("utf-8")
+
+    digest = sha256_digest(index_bytes)
+
+    headers = _push_headers()
+    headers["Content-Type"] = OCI_IMAGE_INDEX_CONTENT_TYPE
+    rv = client.put(
+        url_for("v2.write_manifest_by_tagname", repository="devtable/simple", manifest_ref="index"),
+        data=index_bytes,
+        headers=headers,
+    )
+
+    assert rv.status_code == 400, rv.data
+    error = json.loads(rv.data)["errors"][0]
+    assert error["code"] == "MANIFEST_INVALID"
+    assert "annotation values must be strings: x" in error["detail"]["message"]
+    assert not Manifest.select().where(Manifest.digest == digest).exists()
+    assert registry_model.get_repo_tag(repo_ref, "index") is None
