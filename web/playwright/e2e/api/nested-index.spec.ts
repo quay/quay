@@ -19,6 +19,8 @@ import {API_URL} from '../../utils/config';
 const OCI_INDEX_MEDIA_TYPE = 'application/vnd.oci.image.index.v1+json';
 const DOCKER_MANIFEST_V2 =
   'application/vnd.docker.distribution.manifest.v2+json';
+const OCI_IMAGE_MANIFEST = 'application/vnd.oci.image.manifest.v1+json';
+const IMAGE_MANIFEST_TYPES = [DOCKER_MANIFEST_V2, OCI_IMAGE_MANIFEST];
 
 test.describe(
   'Nested OCI Image Index (PROJQUAY-8272)',
@@ -56,23 +58,31 @@ test.describe(
 
       const img1Resp = await request.get(
         `${API_URL}/v2/${org.name}/${repo.name}/manifests/img1`,
-        {headers: {...headers, Accept: DOCKER_MANIFEST_V2}},
+        {headers: {...headers, Accept: IMAGE_MANIFEST_TYPES.join(', ')}},
       );
       expect(img1Resp.status()).toBe(200);
       const img1Digest = img1Resp.headers()['docker-content-digest'];
+      const img1MediaType = (img1Resp.headers()['content-type'] || '')
+        .split(';')[0]
+        .trim();
       const img1Body = await img1Resp.body();
       const img1Size = img1Body.byteLength;
       expect(img1Digest).toBeTruthy();
+      expect(IMAGE_MANIFEST_TYPES).toContain(img1MediaType);
 
       const img2Resp = await request.get(
         `${API_URL}/v2/${org.name}/${repo.name}/manifests/img2`,
-        {headers: {...headers, Accept: DOCKER_MANIFEST_V2}},
+        {headers: {...headers, Accept: IMAGE_MANIFEST_TYPES.join(', ')}},
       );
       expect(img2Resp.status()).toBe(200);
       const img2Digest = img2Resp.headers()['docker-content-digest'];
+      const img2MediaType = (img2Resp.headers()['content-type'] || '')
+        .split(';')[0]
+        .trim();
       const img2Body = await img2Resp.body();
       const img2Size = img2Body.byteLength;
       expect(img2Digest).toBeTruthy();
+      expect(IMAGE_MANIFEST_TYPES).toContain(img2MediaType);
 
       // --- Build inner OCI index referencing both images ---
 
@@ -81,13 +91,13 @@ test.describe(
         mediaType: OCI_INDEX_MEDIA_TYPE,
         manifests: [
           {
-            mediaType: DOCKER_MANIFEST_V2,
+            mediaType: img1MediaType,
             digest: img1Digest,
             size: img1Size,
             platform: {architecture: 'amd64', os: 'linux'},
           },
           {
-            mediaType: DOCKER_MANIFEST_V2,
+            mediaType: img2MediaType,
             digest: img2Digest,
             size: img2Size,
             platform: {architecture: 'arm64', os: 'linux'},
@@ -118,9 +128,13 @@ test.describe(
       );
       expect(innerGetResp.status()).toBe(200);
       const innerDigest = innerGetResp.headers()['docker-content-digest'];
+      const innerMediaType = (innerGetResp.headers()['content-type'] || '')
+        .split(';')[0]
+        .trim();
       const innerGetBody = await innerGetResp.body();
       const innerSize = innerGetBody.byteLength;
       expect(innerDigest).toBeTruthy();
+      expect(innerMediaType).toBe(OCI_INDEX_MEDIA_TYPE);
 
       // --- Build outer (nested) index referencing inner index + one image ---
       // This is the key scenario: an index whose child is another index.
@@ -132,12 +146,12 @@ test.describe(
         mediaType: OCI_INDEX_MEDIA_TYPE,
         manifests: [
           {
-            mediaType: OCI_INDEX_MEDIA_TYPE,
+            mediaType: innerMediaType,
             digest: innerDigest,
             size: innerSize,
           },
           {
-            mediaType: DOCKER_MANIFEST_V2,
+            mediaType: img1MediaType,
             digest: img1Digest,
             size: img1Size,
             platform: {architecture: 'amd64', os: 'linux'},
