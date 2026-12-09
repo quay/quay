@@ -52,7 +52,7 @@ from image.oci.descriptor import get_descriptor_schema
 from image.oci.manifest import OCIManifest, OCIManifestDescriptor
 from image.shared import ManifestException
 from image.shared.interfaces import ManifestListInterface
-from image.shared.schemautil import LazyManifestLoader
+from image.shared.schemautil import LazyManifestLoader, non_string_value_keys
 from util.bytes import Bytes
 
 logger = logging.getLogger(__name__)
@@ -319,7 +319,10 @@ class OCIIndex(ManifestListInterface):
 
         Raises a ManifestException on failure.
         """
-        # Nothing to validate.
+        invalid_keys = non_string_value_keys(self.annotations)
+        if invalid_keys:
+            msg = f"annotation values must be strings: {', '.join(invalid_keys)}"
+            raise MalformedIndex(msg)
 
     def child_manifests(self, content_retriever):
         return self.manifests(content_retriever)
