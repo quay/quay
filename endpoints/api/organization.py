@@ -51,7 +51,7 @@ from data.database import ProxyCacheConfig
 from data.billing import get_plan
 from util.names import parse_robot_username
 from util.request import get_request_ip
-from proxy import Proxy, UpstreamRegistryError
+from proxy import Proxy, UpstreamRealmBlockedError, UpstreamRegistryError
 from util.security.ssrf import SSRFBlockedError, validate_external_registry_url
 
 logger = logging.getLogger(__name__)
@@ -1077,6 +1077,26 @@ class ProxyCacheConfigValidation(ApiResource):
                 return "Anonymous", 202
         except SSRFBlockedError:
             raise request_error(SSRF_GENERIC_ERROR)
+        except UpstreamRealmBlockedError as e:
+            # Distinct from the generic credentials message below: an admin hitting this
+            # should be pointed at the actual cause, not their username/password. The two
+            # reasons need different guidance: SSRF_ALLOWED_HOSTS fixes a blocked host (a
+            # separate auth host, or a redirect to a storage/CDN host), but does nothing for
+            # an insecure scheme - that needs the upstream's external URL fixed, or this
+            # proxy cache marked insecure.
+            if e.reason == "scheme":
+                message = (
+                    "The upstream registry returned a non-HTTPS authentication endpoint. "
+                    "Fix the upstream's external URL, or mark this proxy cache as insecure "
+                    "if that is expected."
+                )
+            else:
+                message = (
+                    "The upstream registry's authentication endpoint, or a redirect it "
+                    "returned, was rejected. If it uses a separate auth host or a storage/CDN "
+                    "host, add that host to SSRF_ALLOWED_HOSTS."
+                )
+            raise request_error(message=message)
         except UpstreamRegistryError as e:
             raise request_error(
                 message="Failed login to remote registry. Please verify entered details and try again."
