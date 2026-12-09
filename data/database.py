@@ -1343,6 +1343,28 @@ class ImageStorageSignature(BaseModel):
         indexes = ((("kind", "storage"), True),)
 
 
+class ImageStorageDigest(BaseModel):
+    """
+    ImageStorageDigest holds a verified non-sha256 digest (for example sha512) of the
+    bytes behind one ImageStorage row. It is a fact about the bytes and grants no
+    visibility; a repository sees a digest through its UploadedBlob or ManifestBlob
+    links. It never holds sha256 rows.
+    """
+
+    id = BigAutoField()
+    # The unique index on (storage, algorithm) starts with this column, so the
+    # foreign key gets no index of its own.
+    storage = ForeignKeyField(ImageStorage, index=False)
+    algorithm = CharField(max_length=16)
+    digest = CharField(index=True)
+    created = DateTimeField(default=datetime.utcnow)
+
+    class Meta:
+        database = db
+        read_only_config = read_only_config
+        indexes = ((("storage", "algorithm"), True),)
+
+
 class ImageStorageLocation(BaseModel):
     name = CharField(unique=True, index=True)
 
@@ -1731,6 +1753,9 @@ class UploadedBlob(BaseModel):
     blob = ForeignKeyField(ImageStorage)
     uploaded_at = DateTimeField(default=datetime.utcnow)
     expires_at = DateTimeField(index=True)
+    # Flags for the algorithm the client uploaded or mounted by, as on ManifestBlob:
+    # 1 sha256, 2 sha512. Null means sha256 only.
+    digest_algorithms = SmallIntegerField(null=True)
 
 
 class BlobUpload(BaseModel):
@@ -1747,6 +1772,8 @@ class BlobUpload(BaseModel):
     created = DateTimeField(default=datetime.now, index=True)
     piece_sha_state = ResumableSHA1Field(null=True)
     piece_hashes = Base64BinaryField(null=True)
+    # Pickled sha512 hash state. Starts null; there is deliberately no default.
+    sha512_state = TextField(null=True)
 
     class Meta:
         database = db
@@ -1990,6 +2017,9 @@ class ManifestBlob(BaseModel):
     repository = ForeignKeyField(Repository, index=True)
     manifest = ForeignKeyField(Manifest)
     blob = ForeignKeyField(ImageStorage)
+    # Flags for the algorithms the manifest references this blob by: 1 sha256,
+    # 2 sha512. Null means sha256 only.
+    digest_algorithms = SmallIntegerField(null=True)
 
     class Meta:
         database = db
