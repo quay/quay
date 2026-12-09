@@ -116,7 +116,7 @@
     "glob": {
       "minimatch": "^9.0.4"
     },
-    "node-forge": "^1.4.0",
+    "node-forge": "1.4.3",
     "axios": "^1.19.0",
     "immutable": "^5.1.8",
     "svgo": "4.0.1",
@@ -126,7 +126,15 @@
     "js-yaml": "4.3.2",
     "qs": "6.16.0",
     "browserslist": ">=4.28.7",
-    "compression": "1.8.2"
+    "compression": "1.8.2",
+    "cross-spawn": "^7.1.1",
+    "follow-redirects": ">=1.16.1",
+    "body-parser": ">=1.20.9",
+    "ws": ">=8.23.0",
+    "react-router": ">=6.30.6 <7.0.0",
+    "websocket-driver": ">=0.8.2",
+    "webpack-dev-middleware": ">=7.4.6 <8.0.0",
+    "hast-util-raw": ">=9.2.1"
   },
   "optionalDependencies": {
     "cypress": "^13.13.2"
