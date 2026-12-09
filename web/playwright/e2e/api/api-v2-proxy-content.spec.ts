@@ -81,11 +81,16 @@ test.describe(
         const tag = 'latest';
 
         // construct headers
+        // Accept OCI types too: quay.io/prometheus/busybox:latest is published
+        // as an OCI index, and the proxy refuses (404 "manifest is not
+        // acceptable by the client") when the client lists only Docker types.
         const headers = {
           authorization: `Bearer ${v2Token}`,
           accept: [
             `application/vnd.docker.distribution.manifest.v2+json`,
             `application/vnd.docker.distribution.manifest.list.v2+json`,
+            `application/vnd.oci.image.index.v1+json`,
+            `application/vnd.oci.image.manifest.v1+json`,
           ].join(', '),
         };
 
