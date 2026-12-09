@@ -22,11 +22,7 @@ Mechanics: each table's DDL runs in its own autocommit block, so a lock on one
 table never holds locks taken on another. Each step checks the inspector first
 and skips work already done, so a run that failed partway can be repeated. Each
 statement runs under a short lock timeout and is retried a few times after a lock
-timeout before the migration fails. When several pods run the migration at once, a
-step that another pod finished first ("already exists" or "does not exist") counts as
-done. A column change that rebuilds the table (MySQL before 8.0.12 for an add, before
-8.0.29 for a drop, and MariaDB) is not retried after a lock timeout, because a retry
-would redo the whole rebuild; it waits longer for its lock instead. On MySQL 8.0.12 and later the column adds use
+timeout before the migration fails. On MySQL 8.0.12 and later the column adds use
 ALGORITHM=INSTANT, which fails instead of falling back to a table rebuild. On older
 MySQL (such as 5.7) and on MariaDB the adds are plain and can rebuild the table,
 which can take a long time on large installs.
@@ -72,32 +68,8 @@ LOCK_TIMEOUT_SECONDS = 5
 LOCK_RETRIES = 5
 LOCK_RETRY_PAUSE_SECONDS = 10
 
-# A column change that rebuilds the table takes an exclusive lock again when it
-# finishes. It waits this long for that lock, and is not retried, because a retry
-# would redo the whole rebuild.
-REBUILD_LOCK_TIMEOUT_SECONDS = 30
-
 _PG_LOCK_NOT_AVAILABLE = "55P03"
 _MYSQL_LOCK_WAIT_TIMEOUT = 1205
-
-# Errors that mean a concurrent run already did this step: the object already exists
-# (upgrade) or is already gone (downgrade). The step re-checks the schema and skips.
-_PG_ALREADY_DONE = {
-    "42P07",  # duplicate_table (also duplicate index name)
-    "42701",  # duplicate_column
-    "42710",  # duplicate_object (constraint)
-    "23505",  # unique_violation on the catalog, from concurrent CREATE TABLE
-    "42P01",  # undefined_table
-    "42703",  # undefined_column
-    "42704",  # undefined_object (index)
-}
-_MYSQL_ALREADY_DONE = {
-    1050,  # ER_TABLE_EXISTS_ERROR
-    1060,  # ER_DUP_FIELDNAME
-    1061,  # ER_DUP_KEYNAME
-    1051,  # ER_BAD_TABLE_ERROR
-    1091,  # ER_CANT_DROP_FIELD_OR_KEY
-}
 
 _ALIAS_TABLE = "imagestoragedigest"
 
@@ -119,53 +91,39 @@ _NEW_COLUMNS = [
 ]
 
 
-def _error_codes(exc):
-    """
-    Returns the PostgreSQL SQLSTATE and the MySQL error number of a DBAPI error.
-    """
-    orig = getattr(exc, "orig", None)
-    if orig is None:
-        return None, None
-
-    args = getattr(orig, "args", None)
-    mysql_code = args[0] if args and isinstance(args[0], int) else None
-    return getattr(orig, "pgcode", None), mysql_code
-
-
 def _is_lock_timeout(exc):
     """
     Returns whether the error is a lock wait timeout on PostgreSQL, MySQL or MariaDB.
     """
-    pgcode, mysql_code = _error_codes(exc)
-    return pgcode == _PG_LOCK_NOT_AVAILABLE or mysql_code == _MYSQL_LOCK_WAIT_TIMEOUT
+    orig = getattr(exc, "orig", None)
+    if orig is None:
+        return False
 
+    if getattr(orig, "pgcode", None) == _PG_LOCK_NOT_AVAILABLE:
+        return True
 
-def _is_already_done(exc):
-    """
-    Returns whether the error means a concurrent run already did this step.
-    """
-    pgcode, mysql_code = _error_codes(exc)
-    return pgcode in _PG_ALREADY_DONE or mysql_code in _MYSQL_ALREADY_DONE
+    args = getattr(orig, "args", None)
+    return bool(args) and args[0] == _MYSQL_LOCK_WAIT_TIMEOUT
 
 
 @contextmanager
-def _lock_timeout(bind, seconds):
+def _lock_timeout(bind):
     """
-    Sets a lock timeout of `seconds` on the session for the statements in the block,
-    and restores the previous value afterwards.
+    Sets a short lock timeout on the session for the statements in the block, and
+    restores the previous value afterwards.
 
     SET LOCAL has no effect inside an autocommit block, so the session value is set.
     """
     dialect = bind.dialect.name
     if dialect == "postgresql":
-        bind.execute(sa.text("SET lock_timeout = '%ds'" % seconds))
+        bind.execute(sa.text("SET lock_timeout = '%ds'" % LOCK_TIMEOUT_SECONDS))
         try:
             yield
         finally:
             bind.execute(sa.text("RESET lock_timeout"))
     elif dialect == "mysql":
         previous = bind.execute(sa.text("SELECT @@SESSION.lock_wait_timeout")).scalar()
-        bind.execute(sa.text("SET SESSION lock_wait_timeout = %d" % seconds))
+        bind.execute(sa.text("SET SESSION lock_wait_timeout = %d" % LOCK_TIMEOUT_SECONDS))
         try:
             yield
         finally:
@@ -187,40 +145,23 @@ def _table_block(op):
             yield
 
 
-def _with_retries(op, description, step, rebuilds=False):
+def _with_retries(op, description, step):
     """
     Runs `step` in its own autocommit block under a short lock timeout. A lock timeout
-    is retried up to LOCK_RETRIES times, with a pause, before it is raised. An error
-    that means a concurrent run already did the step is retried at once, up to the same
-    limit. `step` checks the current schema itself, so a retry skips work already done.
-
-    With `rebuilds`, the step rebuilds the table: it waits REBUILD_LOCK_TIMEOUT_SECONDS
-    for its locks and a lock timeout is raised at once, because a retry would redo the
-    whole rebuild.
+    is retried up to LOCK_RETRIES times, with a pause, before it is raised. `step`
+    checks the current schema itself, so a retry skips work already done.
     """
-    seconds = REBUILD_LOCK_TIMEOUT_SECONDS if rebuilds else LOCK_TIMEOUT_SECONDS
     attempt = 0
     while True:
         attempt += 1
         try:
             with _table_block(op):
                 bind = op.get_bind()
-                with _lock_timeout(bind, seconds):
+                with _lock_timeout(bind):
                     step(bind)
             return
-        except sa.exc.DBAPIError as exc:
-            if attempt > LOCK_RETRIES:
-                raise
-
-            if _is_already_done(exc):
-                logger.warning(
-                    "%s was changed by a concurrent run (attempt %d); checking again",
-                    description,
-                    attempt,
-                )
-                continue
-
-            if not _is_lock_timeout(exc) or rebuilds:
+        except sa.exc.OperationalError as exc:
+            if not _is_lock_timeout(exc) or attempt > LOCK_RETRIES:
                 raise
 
             logger.warning(
@@ -244,28 +185,6 @@ def _supports_instant_add(bind):
 
     version = dialect.server_version_info or ()
     return tuple(version[:3]) >= (8, 0, 12)
-
-
-def _rebuilds_on_add(bind):
-    """
-    Returns whether adding a nullable column rebuilds the table: MySQL before 8.0.12,
-    and MariaDB, which this migration gives a plain add (spec D1, D47).
-    """
-    return bind.dialect.name == "mysql" and not _supports_instant_add(bind)
-
-
-def _rebuilds_on_drop(bind):
-    """
-    Returns whether dropping a column rebuilds the table: MySQL before 8.0.29, and
-    MariaDB.
-    """
-    dialect = bind.dialect
-    if dialect.name != "mysql":
-        return False
-    if getattr(dialect, "is_mariadb", False):
-        return True
-    version = dialect.server_version_info or ()
-    return tuple(version[:3]) < (8, 0, 29)
 
 
 def _table_names(bind):
@@ -355,7 +274,6 @@ def upgrade(op, tables, tester):
 
     _with_retries(op, _ALIAS_TABLE, lambda bind: _create_alias_table(op, bind))
 
-    rebuilds = _rebuilds_on_add(op.get_bind())
     for table_name, columns in _NEW_COLUMNS:
         _with_retries(
             op,
@@ -363,7 +281,6 @@ def upgrade(op, tables, tester):
             lambda bind, table_name=table_name, columns=columns: _add_columns(
                 op, bind, table_name, columns
             ),
-            rebuilds=rebuilds,
         )
 
     # ### population of test data ### #
@@ -412,7 +329,6 @@ def _check_no_alias_rows(bind, tester):
 def downgrade(op, tables, tester):
     _check_no_alias_rows(op.get_bind(), tester)
 
-    rebuilds = _rebuilds_on_drop(op.get_bind())
     for table_name, columns in reversed(_NEW_COLUMNS):
         _with_retries(
             op,
@@ -420,7 +336,6 @@ def downgrade(op, tables, tester):
             lambda bind, table_name=table_name, columns=columns: _drop_columns(
                 op, bind, table_name, columns
             ),
-            rebuilds=rebuilds,
         )
 
     def drop_alias_table(bind):
