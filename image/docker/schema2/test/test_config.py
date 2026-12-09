@@ -147,6 +147,7 @@ def test_labels_with_null_config():
             "os": "linux",
             "rootfs": {"type": "layers", "diff_ids": []},
             "config": None,
+            "history": [],
         },
     )
 

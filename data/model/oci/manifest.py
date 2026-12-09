@@ -38,6 +38,7 @@ from image.docker.schema1 import ManifestException
 from image.docker.schema2 import EMPTY_LAYER_BLOB_DIGEST, EMPTY_LAYER_BYTES
 from image.docker.schema2.list import MalformedSchema2ManifestList
 from image.shared.interfaces import ManifestInterface, ManifestListInterface
+from image.shared.schemautil import non_string_value_keys
 from util.validation import is_json
 
 TEMP_TAG_EXPIRATION_SEC = 300  # 5 minutes
@@ -509,9 +510,8 @@ def _create_manifest(
 
         return None
 
-    non_string_keys = sorted(
-        key for key, value in (manifest_labels or {}).items() if not isinstance(value, str)
-    )
+    non_string_keys = non_string_value_keys(manifest_labels)
+
     if non_string_keys:
         msg = f"label values must be strings: {', '.join(non_string_keys)}"
         if raise_on_error:
