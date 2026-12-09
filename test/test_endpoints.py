@@ -348,6 +348,38 @@ class WebEndpointTestCase(EndpointTestCase):
             expected_code=200,
         )
 
+    def test_request_authorization_code_does_not_bind_server_values(self):
+        self.login("devtable", "password")
+
+        application_name = "Test {{ 7 * 7 }}"
+        application_uri = "https://example.com/{{ 8 * 8 }}"
+        redirect_uri = "https://example.com/callback"
+        state = "{{ 9 * 9 }}"
+        org = model.organization.get_organization("buynlarge")
+        app = model.oauth.create_application(
+            org, application_name, application_uri, redirect_uri
+        )
+
+        response = self.getResponse(
+            "web.request_authorization_code",
+            client_id=app.client_id,
+            redirect_uri=redirect_uri,
+            scope="repo:read",
+            state=state,
+            expected_code=200,
+        ).decode("utf-8")
+
+        self.assertIn(
+            f"<title ng-non-bindable>Authorize {application_name} · Quay</title>", response
+        )
+        self.assertIn('<div class="container auth-container" ng-non-bindable>', response)
+        self.assertIn(
+            '<div class="modal fade" id="confirmAuthorizeModal" ng-non-bindable>',
+            response,
+        )
+        self.assertIn(f'value="{state}"', response)
+        self.assertNotIn(application_uri, response)
+
     def test_request_authorization_code_assignment_id_with_code(self):
         self.login("devtable", "password")
 
