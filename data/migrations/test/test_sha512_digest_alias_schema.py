@@ -271,7 +271,9 @@ def _peewee_schema():
     """
     models = [ImageStorage, ImageStorageDigest, UploadedBlob, ManifestBlob, BlobUpload]
     database = SqliteDatabase(":memory:")
-    with database.bind_ctx(models):
+    # Bind only these models. With refs and backrefs, peewee 3.13.1 rebinds the whole
+    # model graph and restores it per model, which leaves every model on this database.
+    with database.bind_ctx(models, bind_refs=False, bind_backrefs=False):
         database.create_tables(models)
         schema = {}
         for model in models:
@@ -284,6 +286,12 @@ def _peewee_schema():
             schema[table_name] = (columns, indexes)
     database.close()
     return schema
+
+
+def test_peewee_schema_restores_model_databases():
+    before = {model: model._meta.database for model in all_models}
+    _peewee_schema()
+    assert {model: model._meta.database for model in all_models} == before
 
 
 def test_models_match_migrated_schema(sqlite_connection):
