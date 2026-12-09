@@ -16,14 +16,18 @@ from datetime import datetime, timedelta
 
 import jwt
 
-from flask import url_for
+from flask import template_rendered, url_for
 
 from cryptography.hazmat.primitives import serialization
 from authlib.jose import JsonWebKey
 
 from app import app
+from auth.auth_context import get_authenticated_user
+from auth.credential_consts import OAUTH_TOKEN_USERNAME
 from data import model
-from data.database import ServiceKeyApprovalType
+from data.database import OAuthAuthorizationCode, ServiceKeyApprovalType
+from data.model.oauth import create_user_access_token
+from data.model.user import get_user
 from endpoints import keyserver
 from endpoints.api import api, api_bp
 from endpoints.api.user import Signin
@@ -570,6 +574,61 @@ class OAuthTestCase(EndpointTestCase):
             with_csrf=False,
             expected_code=401,
         )
+
+    @parameterized.expand(["token", "code"])
+    def test_authorize_application_rejects_scoped_oauth_credentials(self, response_type):
+        user = get_user("devtable")
+        _, access_token = create_user_access_token(user, "deadbeef", "user:read")
+        token_count = len(list(model.oauth.list_access_tokens_for_user(user)))
+        form = {
+            "client_id": "deadbeef",
+            "redirect_uri": "http://localhost:8000/o2c.html",
+            "scope": "org:admin user:admin",
+            "response_type": response_type,
+        }
+
+        headers = {
+            "authorization": gen_basic_auth(OAUTH_TOKEN_USERNAME, access_token),
+        }
+        self.postResponse(
+            "web.authorize_application",
+            headers=headers,
+            form=form,
+            with_csrf=True,
+            expected_code=401,
+        )
+        assert len(list(model.oauth.list_access_tokens_for_user(user))) == token_count
+
+    @parameterized.expand(["token", "code"])
+    def test_request_authorization_code_rejects_scoped_oauth_credentials(self, response_type):
+        # Unlike newer branches, unauthenticated GET requests render the consent page.
+        # A scoped Basic credential must not establish an authenticated user or issue
+        # credentials, even when that user already has the requested grant.
+        user = get_user("devtable")
+        _, access_token = create_user_access_token(user, "deadbeef", "user:read")
+        token_count = len(list(model.oauth.list_access_tokens_for_user(user)))
+        code_count = OAuthAuthorizationCode.select().count()
+        rendered = []
+
+        def record_template(sender, template, context, **extra):
+            rendered.append((template.name, get_authenticated_user()))
+
+        with template_rendered.connected_to(record_template, app):
+            rv = self.app.get(
+                url_for(
+                    "web.request_authorization_code",
+                    client_id="deadbeef",
+                    redirect_uri="http://localhost:8000/o2c.html",
+                    scope="repo:admin",
+                    response_type=response_type,
+                ),
+                headers={"authorization": gen_basic_auth(OAUTH_TOKEN_USERNAME, access_token)},
+            )
+        self.assertEqual(rv.status_code, 200)
+        self.assertNotIn("Location", rv.headers)
+        self.assertEqual(rendered, [("oauthorize.html", None)])
+        assert len(list(model.oauth.list_access_tokens_for_user(user))) == token_count
+        assert OAuthAuthorizationCode.select().count() == code_count
 
     @parameterized.expand(["token", "code"])
     def test_authorize_nocsrf_correctheader(self, response_type):
