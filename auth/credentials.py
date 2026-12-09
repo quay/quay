@@ -164,16 +164,13 @@ def validate_credentials(auth_username, auth_password_or_token):
                         )
                     return mark_robot_api_credential_used(result), CredentialKind.robot
 
-                # CVE-2026-134651: registry bearer JWTs use access as a list. Do not
-                # fall through to verify_robot (password path). Authoritative checks
-                # also live in verify_robot_jwt_token for direct callers.
+                # Registry bearer JWTs use access as a list. Do not fall through to
+                # verify_robot (password path). Raise so ACTION_LOG_AUDIT_LOGIN_FAILURES
+                # still records login_failure via the handler below. Authoritative
+                # checks also live in verify_robot_jwt_token for direct callers.
                 if decoded and isinstance(decoded.get("access"), list):
-                    return (
-                        ValidateResult(
-                            AuthKind.credentials,
-                            error_message="Registry token cannot be used as robot password",
-                        ),
-                        CredentialKind.robot,
+                    raise model.InvalidRobotCredentialException(
+                        "Registry token cannot be used as robot password"
                     )
 
             robot = model.user.verify_robot(auth_username, auth_password_or_token, instance_keys)
