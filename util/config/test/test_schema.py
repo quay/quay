@@ -321,3 +321,18 @@ class TestNginxTimeoutSchema:
         schema = CONFIG_SCHEMA["properties"][field]
         with pytest.raises(ValidationError):
             validate(value, schema)
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_sha512_digests_flag_accepts_booleans(value):
+    schema = CONFIG_SCHEMA["properties"]["FEATURE_SHA512_DIGESTS"]
+
+    validate(value, schema)
+
+
+@pytest.mark.parametrize("value", ["true", 1, None])
+def test_sha512_digests_flag_rejects_non_booleans(value):
+    schema = CONFIG_SCHEMA["properties"]["FEATURE_SHA512_DIGESTS"]
+
+    with pytest.raises(ValidationError):
+        validate(value, schema)
