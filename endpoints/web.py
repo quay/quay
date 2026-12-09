@@ -38,7 +38,12 @@ from app import (
 from auth import scopes
 from auth.auth_context import get_authenticated_user
 from auth.basic import has_basic_auth
-from auth.decorators import process_auth_or_cookie, process_oauth, require_session_login
+from auth.decorators import (
+    process_account_auth_or_cookie,
+    process_auth_or_cookie,
+    process_oauth,
+    require_session_login,
+)
 from auth.permissions import (
     AdministerOrganizationPermission,
     AdministerRepositoryPermission,
@@ -780,7 +785,7 @@ class FlaskAuthorizationProvider(model.oauth.DatabaseAuthorizationProvider):
 
 
 @web.route("/oauth/authorizeapp", methods=["POST"])
-@process_auth_or_cookie
+@process_account_auth_or_cookie
 @tracer.start_as_current_span(
     "quay.endpoints.web.authorize_application", record_exception=True, set_status_on_exception=True
 )
@@ -874,7 +879,7 @@ def deny_application():
 @param_required("client_id")
 @param_required("redirect_uri")
 @param_required("scope")
-@process_auth_or_cookie
+@process_account_auth_or_cookie
 @tracer.start_as_current_span(
     "quay.endpoints.web.request_authorization_code",
     record_exception=True,
