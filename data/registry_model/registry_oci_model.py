@@ -58,7 +58,7 @@ class OCIModel(RegistryDataInterface):
     def set_id_hash_salt(self, id_hash_salt):
         self._legacy_image_id_handler = SyntheticIDHandler(id_hash_salt)
 
-    def _resolve_legacy_image_id_to_manifest_row(self, legacy_image_id):
+    def _resolve_legacy_image_id_to_manifest_row(self, legacy_image_id, repository_ref):
         decoded = self._legacy_image_id_handler.decode(legacy_image_id)
         if len(decoded) == 0:
             return (None, None)
@@ -68,20 +68,15 @@ class OCIModel(RegistryDataInterface):
             return (None, None)
 
         try:
-            return database.Manifest.get(id=manifest_id), layer_index
+            return (
+                database.Manifest.get(
+                    id=manifest_id,
+                    repository=repository_ref._db_id,
+                ),
+                layer_index,
+            )
         except database.Manifest.DoesNotExist:
             return (None, None)
-
-    def _resolve_legacy_image_id(self, legacy_image_id):
-        """Decodes the given legacy image ID and returns the manifest to which it points,
-        as well as the layer index for the image. If invalid, or the manifest was not found,
-        returns (None, None).
-        """
-        manifest, layer_index = self._resolve_legacy_image_id_to_manifest_row(legacy_image_id)
-        if manifest is None:
-            return (None, None)
-
-        return Manifest.for_manifest(manifest, self._legacy_image_id_handler), layer_index
 
     def get_tag_legacy_image_id(self, repository_ref, tag_name, storage):
         """
@@ -534,6 +529,17 @@ class OCIModel(RegistryDataInterface):
         with db_disallow_replica_use():
             assert legacy_manifest_key is not None
             manifest = manifest_or_legacy_image.as_manifest()
+            if manifest.repository.id != repository_ref._db_id:
+                logger.warning(
+                    "Refusing to retarget tag `%s` in repository `%s` to manifest `%s` "
+                    "from repository `%s`",
+                    tag_name,
+                    repository_ref._db_id,
+                    manifest._db_id,
+                    manifest.repository.id,
+                )
+                return None
+
             manifest_id = manifest._db_id
 
             # If the manifest is a schema 1 manifest and its tag name does not match that
@@ -1153,9 +1159,13 @@ class OCIModel(RegistryDataInterface):
         retriever = RepositoryContentRetriever(repository_ref._db_id, storage)
 
         # Resolves the manifest and the layer index from the synthetic ID.
-        manifest, layer_index = self._resolve_legacy_image_id(docker_image_id)
-        if manifest is None:
+        manifest_row, layer_index = self._resolve_legacy_image_id_to_manifest_row(
+            docker_image_id, repository_ref=repository_ref
+        )
+        if manifest_row is None:
             return None
+
+        manifest = Manifest.for_manifest(manifest_row, self._legacy_image_id_handler)
 
         # Lookup the legacy image for the index.
         legacy_image = manifest.lookup_legacy_image(layer_index, retriever)
