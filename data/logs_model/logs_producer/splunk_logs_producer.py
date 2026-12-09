@@ -4,7 +4,7 @@ import ssl
 from calendar import timegm
 from datetime import datetime
 
-from splunklib import client
+from splunklib import binding, client
 from splunklib.binding import AuthenticationError  # type: ignore[import]
 
 from data.logs_model.logs_producer import LogSendException
@@ -13,6 +13,10 @@ from data.model import config
 from data.model.log import ACTIONS_ALLOWED_WITHOUT_AUDIT_LOGGING
 
 logger = logging.getLogger(__name__)
+
+# Match the HEC producer's timeout. This bounds socket inactivity, not the
+# total time spent in a request.
+SPLUNK_SOCKET_TIMEOUT = 10
 
 
 def _splunk_json_serialize(obj):
@@ -67,14 +71,30 @@ class SplunkLogsProducer(LogProducerInterface):
                 raise Exception("Path to cert file is not valid %s" % e)
         connect_args["context"] = context
 
+        # Keep SDK authentication and index setup on the original transport.
+        # Both handlers are scoped to this service and use the same TLS settings.
+        startup_handler = binding.handler(verify=verify_ssl, context=context)
+        audit_handler = binding.handler(
+            timeout=SPLUNK_SOCKET_TIMEOUT, verify=verify_ssl, context=context
+        )
+        use_audit_timeout = False
+
+        def handler(url, message, **kwargs):
+            selected = audit_handler if use_audit_timeout else startup_handler
+            return selected(url, message, **kwargs)
+
+        connect_args["handler"] = handler
+
         # establish connection with splunk
         service = client.connect(**connect_args)
         try:
             self.index = service.indexes[index_prefix]
             logger.info("using existing splunk index %s", self.index)
+            use_audit_timeout = True
         except KeyError:
             self.index = service.indexes.create(index_prefix)
             logger.info("Created new splunk index %s", self.index)
+            use_audit_timeout = True
         except ConnectionRefusedError as e:
             strict_logging_disabled = config.app_config.get("ALLOW_WITHOUT_STRICT_LOGGING")
             if strict_logging_disabled:
