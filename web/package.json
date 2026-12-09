@@ -117,7 +117,7 @@
     "@patternfly/react-core": "^5.1.0",
     "@patternfly/react-icons": "^5.1.0",
     "@patternfly/react-table": "^5.1.0",
-    "node-forge": "^1.4.0",
+    "node-forge": "1.4.3",
     "axios": "^1.19.0",
     "minimatch": "^3.1.5",
     "filelist": {
@@ -130,6 +130,14 @@
     "js-yaml": "4.3.2",
     "qs": "6.16.0",
     "browserslist": ">=4.28.7",
-    "compression": "1.8.2"
+    "compression": "1.8.2",
+    "cross-spawn": "^7.1.1",
+    "follow-redirects": ">=1.16.1",
+    "body-parser": ">=1.20.9",
+    "ws": ">=8.23.0",
+    "react-router": ">=6.30.6 <7.0.0",
+    "websocket-driver": ">=0.8.2",
+    "webpack-dev-middleware": ">=7.4.6 <8.0.0",
+    "hast-util-raw": ">=9.2.1"
   }
 }
