@@ -1682,6 +1682,11 @@ CONFIG_SCHEMA = {
             "description": "Enables OCI 1.1's referrers API",
             "x-example": False,
         },
+        "FEATURE_SHA512_DIGESTS": {
+            "type": "boolean",
+            "description": "Enables sha512 digest support for manifests and blobs",
+            "x-example": False,
+        },
         # Clean partial uploads during S3 multipart upload
         "CLEAN_BLOB_UPLOAD_FOLDER": {
             "type": "boolean",
