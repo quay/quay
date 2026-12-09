@@ -216,7 +216,8 @@ def validate_credentials(auth_username, auth_password_or_token):
 
                 try:
                     performer = model.user.lookup_robot(auth_username)
-                except User.DoesNotExist:
+                except (User.DoesNotExist, model.InvalidRobotException):
+                    # lookup_robot maps missing robots to InvalidRobotException.
                     performer = None
 
                 log_action(
