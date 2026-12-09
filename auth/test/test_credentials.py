@@ -267,6 +267,25 @@ def test_registry_jwt_rejected_as_robot_basic_credential(app):
     assert result.error_message == "Registry token cannot be used as robot password"
 
 
+def test_registry_jwt_missing_robot_and_owner_still_returns_credential_error(app):
+    """Audit login_failure must not raise when robot and owner namespace are gone."""
+    ghost = "ghostowner+ghostbot"
+    registry_jwt = generate_bearer_token(
+        model_config.app_config["SERVER_HOSTNAME"],
+        ghost,
+        {"kind": "user", "user": ghost, "entity_kind": "robot"},
+        [{"type": "repository", "name": "ghostowner/repo", "actions": ["pull"]}],
+        3600,
+        instance_keys,
+    )
+
+    result, kind = validate_credentials(ghost, registry_jwt)
+
+    assert kind == CredentialKind.robot
+    assert not result.auth_valid
+    assert result.error_message == "Registry token cannot be used as robot password"
+
+
 def test_federated_robot_jwt_still_validates_via_basic_credentials(app):
     """Federation JWTs with api_scopes keep working through validate_robot_api_jwt."""
     robot, _ = model.user.create_robot("fedcred", model.user.get_user("devtable"))
