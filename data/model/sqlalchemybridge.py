@@ -96,10 +96,6 @@ def gen_sqlalchemy_metadata(peewee_model_list, legacy_index_map=None):
                 alchemy_type = Text
             elif isinstance(field, ForeignKeyField):
                 alchemy_type = Integer
-                # A foreign key declared with index=False relies on another index
-                # that starts with its column, so it gets no index of its own.
-                if field.index or field.unique:
-                    all_indexes.add(((field.name,), field.unique))
                 if not field.deferred:
                     target_name = "%s.%s" % (
                         field.rel_model._meta.table_name,
@@ -109,8 +105,7 @@ def gen_sqlalchemy_metadata(peewee_model_list, legacy_index_map=None):
             elif isinstance(field, BigIntegerField):
                 alchemy_type = BigInteger
             elif type(field) is SmallIntegerField:
-                # Only a plain SmallIntegerField. EnumField subclasses it, and the
-                # migrations created those columns as Integer.
+                # Not EnumField: its migrations created Integer columns.
                 alchemy_type = SmallInteger
             elif isinstance(field, IntegerField):
                 alchemy_type = Integer

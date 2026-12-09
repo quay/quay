@@ -15,13 +15,16 @@ from alembic.operations import Operations
 from peewee import SqliteDatabase
 
 from data.database import (
+    LEGACY_INDEX_MAP,
     BlobUpload,
     ImageStorage,
     ImageStorageDigest,
     ManifestBlob,
     UploadedBlob,
+    all_models,
 )
 from data.migrations.tester import NoopTester
+from data.model.sqlalchemybridge import gen_sqlalchemy_metadata
 
 # The module name starts with a digit, so it cannot be imported with a plain import.
 migration = importlib.import_module(
@@ -442,15 +445,7 @@ def test_postgres_lock_timeout_fails_after_retries(postgres_schema, monkeypatch)
         _assert_upgraded(connection)
 
 
-# ---------------------------------------------------------------------------
-# Autogenerate metadata built from the Peewee models (data/model/sqlalchemybridge.py).
-# ---------------------------------------------------------------------------
-
-
 def test_sqlalchemy_bridge_matches_new_schema(sqlite_connection):
-    from data.database import LEGACY_INDEX_MAP, all_models
-    from data.model.sqlalchemybridge import gen_sqlalchemy_metadata
-
     metadata = gen_sqlalchemy_metadata(all_models, LEGACY_INDEX_MAP)
 
     alias = metadata.tables["imagestoragedigest"]
@@ -464,7 +459,7 @@ def test_sqlalchemy_bridge_matches_new_schema(sqlite_connection):
         column_type = metadata.tables[table_name].columns["digest_algorithms"].type
         assert isinstance(column_type, sa.SmallInteger), table_name
 
-    # EnumField subclasses SmallIntegerField, but its columns were created as Integer.
+    # EnumField subclasses SmallIntegerField but stays Integer.
     state_type = metadata.tables["repository"].columns["state"].type
     assert type(state_type) is sa.Integer
 

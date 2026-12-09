@@ -42,9 +42,9 @@ WARNING on downgrade:
    deciding that exposure is acceptable. Migration test runs (TEST_MIGRATE) skip the
    check, because they seed an alias row.
 4. An application rollback to a release before this migration while alias rows
-   exist must run this downgrade first, with the newer image and the override above. Older garbage
-   collection does not delete alias rows, and the foreign key would make it fail on
-   every storage row that has one.
+   exist must run this downgrade first, with the newer image and the override above.
+   Older garbage collection does not delete alias rows, and the foreign key would make
+   it fail on every storage row that has one.
 5. On MySQL before 8.0.29 dropping the columns rebuilds the tables, so a downgrade
    there can take as long as an upgrade on an older engine.
 """
@@ -81,6 +81,7 @@ class AliasRowsExistError(Exception):
     """
     Raised when the downgrade would drop existing sha512 aliases without the override.
     """
+
 
 # Columns added to existing tables, in the order the steps run: (name, type). Every
 # one is nullable with no server default.
@@ -284,13 +285,9 @@ def upgrade(op, tables, tester):
         )
 
     # ### population of test data ### #
-    # Test runs only (TEST_MIGRATE). Production rows keep null in the new columns.
-    tester.populate_column(
-        "uploadedblob", "digest_algorithms", tester.TestDataType.Constant(2)
-    )
-    tester.populate_column(
-        "manifestblob", "digest_algorithms", tester.TestDataType.Constant(3)
-    )
+    # Test runs only; production rows keep null in the new columns.
+    tester.populate_column("uploadedblob", "digest_algorithms", tester.TestDataType.Constant(2))
+    tester.populate_column("manifestblob", "digest_algorithms", tester.TestDataType.Constant(3))
     tester.populate_column("blobupload", "sha512_state", tester.TestDataType.String)
     if created_alias_table:
         tester.populate_table(
