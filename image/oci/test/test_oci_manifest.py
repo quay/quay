@@ -4,8 +4,14 @@ import json
 import pytest
 
 from image.docker.schema1 import DOCKER_SCHEMA1_MANIFEST_CONTENT_TYPE
-from image.oci import register_artifact_type
+from image.oci import (
+    OCI_IMAGE_CONFIG_CONTENT_TYPE,
+    OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+    register_artifact_type,
+)
+from image.oci.config import MalformedConfig
 from image.oci.manifest import MalformedOCIManifest, OCIManifest
+from image.shared.interfaces import ContentRetriever
 from image.shared.schemautil import ContentRetrieverForTesting
 from util.bytes import Bytes
 
@@ -538,3 +544,101 @@ def test_manifest_layer_annotations():
                 "com.example.layerkey1": "value1",
                 "com.example.layerkey2": "value2",
             }
+
+
+# a non image config, as pushed by
+# oras push --config cfg.json:application/vnd.oci.image.config.v1+json
+NON_IMAGE_CONFIG = {
+    "schemaVersion": "v1",
+    "kind": "fbc-example",
+    "entries": ["a", "b"],
+}
+CONFIG_DIGEST = "sha256:" + "c" * 64
+CONFIG_SIZE = 200
+LAYER_DIGEST = "sha256:" + "d" * 64
+
+
+def _manifest_with_config_type(config_media_type):
+    """
+    Constructs a manifest with the specified config media type.
+    """
+    manifest = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+            "config": {
+                "mediaType": config_media_type,
+                "digest": CONFIG_DIGEST,
+                "size": CONFIG_SIZE,
+            },
+            "layers": [
+                {
+                    "mediaType": "application/vnd.oci.image.layer.v1.tar",
+                    "digest": LAYER_DIGEST,
+                    "size": 6,
+                },
+            ],
+        },
+    )
+    return OCIManifest(Bytes.for_string_or_unicode(manifest))
+
+
+def test_validate_rejects_non_image_config_labelled_as_image_config():
+    """
+    Verifies that a container image manifest with a malformed config layer (missing required properties)
+    is properly rejected.
+    """
+    manifest = _manifest_with_config_type(OCI_IMAGE_CONFIG_CONTENT_TYPE)
+    retriever = ContentRetrieverForTesting.for_config(NON_IMAGE_CONFIG, CONFIG_DIGEST, CONFIG_SIZE)
+
+    with pytest.raises(MalformedConfig) as excinfo:
+        manifest.validate(retriever)
+
+    # verify returned message
+    message = str(excinfo.value)
+    assert "'rootfs' is a required property" in message
+    assert "Failed validating" not in message
+
+
+class _RetrieverThatMustNotBeCalled(ContentRetriever):
+    def get_manifest_bytes_with_digest(self, digest):
+        pytest.fail(f"manifest {digest} must not be loaded")
+
+    def get_blob_bytes_with_digest(self, digest):
+        pytest.fail(f"blob {digest} must not be loaded")
+
+
+def test_validate_does_not_parse_artifact_config():
+    """
+    Verifies that artifact configs are not parsed by the validator.
+    """
+    manifest = _manifest_with_config_type("application/vnd.example.fbc.config.v1+json")
+
+    # Artifacts are not container images, they carry their own config layer: validate() must
+    # not load their config at all.
+    manifest.validate(_RetrieverThatMustNotBeCalled())
+
+
+def test_layers_falls_back_to_manifest_layers_for_invalid_image_config():
+    """
+    Verifies that for invalid image configs we fall back to reading manifest layers
+    directly from the manifest object.
+    """
+    manifest = _manifest_with_config_type(OCI_IMAGE_CONFIG_CONTENT_TYPE)
+    retriever = ContentRetrieverForTesting.for_config(NON_IMAGE_CONFIG, CONFIG_DIGEST, CONFIG_SIZE)
+
+    # list layers
+    layers = list(manifest.get_layers(retriever))
+
+    # verify that layers have been read
+    assert [layer.blob_digest for layer in layers] == [LAYER_DIGEST]
+    assert layers[0].layer_id == LAYER_DIGEST
+    assert manifest.get_requires_empty_layer_blob(retriever) is False
+
+
+def test_get_layers_still_raises_when_config_blob_is_missing():
+    manifest = _manifest_with_config_type(OCI_IMAGE_CONFIG_CONTENT_TYPE)
+
+    # a missing blob is a storage problem and not a legacy invalid config: we must raise
+    with pytest.raises(MalformedOCIManifest):
+        list(manifest.get_layers(ContentRetrieverForTesting()))

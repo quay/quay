@@ -21,6 +21,7 @@ import {ApiClient} from '../../utils/api';
 import {getV2Token} from '../../utils/api/auth';
 import {pushImage, orasAttach, isOrasAvailable} from '../../utils/container';
 import {API_URL} from '../../utils/config';
+import type {APIRequestContext} from '@playwright/test';
 
 const DOCKER_MANIFEST_V2 =
   'application/vnd.docker.distribution.manifest.v2+json';
@@ -621,6 +622,142 @@ test.describe(
     );
   },
 );
+
+// ============================================================================
+// V2 Manifest Validation
+// ============================================================================
+const OCI_IMAGE_MANIFEST = `application/vnd.oci.image.manifest.v1+json`;
+const OCI_IMAGE_CONFIG = `application/vnd.oci.image.config.v1+json`;
+const OCI_LAYER = `application/vnd.oci.image.layer.v1.tar`;
+
+function sha256Digest(content: Buffer): string {
+  const hash = createHash('sha256').update(content).digest('hex');
+  return `sha256:${hash}`;
+}
+
+async function uploadBlob(
+  request: APIRequestContext,
+  repoFullName: string,
+  headers: Record<string, string>,
+  content: Buffer,
+): Promise<{digest: string; size: number}> {
+  const uploadsUrl = `${API_URL}/v2/${repoFullName}/blobs/uploads/`;
+  const digest = sha256Digest(content);
+
+  const start = await request.post(uploadsUrl, {headers});
+  expect(start.status()).toBe(202);
+  const uploadUrl = `${uploadsUrl}${start.headers()['docker-upload-uuid']}`;
+
+  const patch = await request.patch(uploadUrl, {
+    headers: {
+      ...headers,
+      'Content-Range': `0-${content.length - 1}`,
+      'Content-Type': 'application/octet-stream',
+    },
+    data: content,
+  });
+  expect(patch.status()).toBe(202);
+
+  const finish = await request.put(
+    `${uploadUrl}?digest=${encodeURIComponent(digest)}`,
+    {headers},
+  );
+  expect(finish.status()).toBe(201);
+  return {digest, size: content.length};
+}
+
+function ociManifest(
+  config: {digest: string; size: number},
+  configMediaType: string,
+  layer: {digest: string; size: number},
+): string {
+  return JSON.stringify({
+    schemaVersion: 2,
+    mediaType: OCI_IMAGE_MANIFEST,
+    config: {mediaType: configMediaType, ...config},
+    layers: [{mediaType: OCI_LAYER, ...layer}],
+  });
+}
+
+test.describe('V2 Manifest Validation', {tag: ['@api', '@v2']}, () => {
+  test(
+    'non-image config labelled as an image config is rejected with a 400 and not stored',
+    {tag: '@PROJQUAY-14994'},
+    async ({api, request, cachedQuayConfig}) => {
+      const {username, password} = getTestUsers(cachedQuayConfig).user;
+      const repo = await api.repository(undefined, 'v2validate');
+
+      const v2Token = await getV2Token(
+        request,
+        API_URL,
+        username,
+        password,
+        `repository:${repo.fullName}:pull,push`,
+      );
+
+      const headers = {authorization: `Bearer ${v2Token}`};
+
+      // a config that is valid JSON but not an OCI image config (no rootfs)
+      const config = await uploadBlob(
+        request,
+        repo.fullName,
+        headers,
+        Buffer.from(
+          JSON.stringify({
+            kind: 'fbc-example',
+            entries: ['a', 'b'],
+          }),
+        ),
+      );
+      const layer = await uploadBlob(
+        request,
+        repo.fullName,
+        headers,
+        Buffer.from('hello\n'),
+      );
+      const manifestUrl = (ref: string) =>
+        `${API_URL}/v2/${repo.fullName}/manifests/${ref}`;
+
+      // labelled as an image config: ust be rejected before anything is written
+      const rejected = await request.put(manifestUrl('rejected'), {
+        headers: {...headers, 'Content-Type': OCI_IMAGE_MANIFEST},
+        data: ociManifest(config, OCI_IMAGE_CONFIG, layer),
+      });
+
+      expect(rejected.status()).toBe(400);
+      const [error] = (await rejected.json()).errors;
+      expect(error.code).toBe('MANIFEST_INVALID');
+      expect(error.detail.message).toContain("'rootfs' is a required property");
+
+      const rejectedTag = await request.get(manifestUrl('rejected'), {
+        headers: {...headers, Accept: OCI_IMAGE_MANIFEST},
+      });
+      expect(rejectedTag.status()).toBe(404);
+
+      // the same config under its own artifact media type is accepted.
+      const artifactManifest = ociManifest(
+        config,
+        'application/vnd.example.fbc.config.v1+json',
+        layer,
+      );
+      const accepted = await request.put(manifestUrl('accepted'), {
+        headers: {...headers, 'Content-Type': OCI_IMAGE_MANIFEST},
+        data: artifactManifest,
+      });
+      expect(accepted.status()).toBe(201);
+
+      // verify that the tag is available
+      const acceptedTag = await request.get(manifestUrl('accepted'), {
+        headers: {...headers, Accept: OCI_IMAGE_MANIFEST},
+      });
+
+      expect(acceptedTag.status()).toBe(200);
+      expect(acceptedTag.headers()['docker-content-digest']).toBe(
+        sha256Digest(Buffer.from(artifactManifest)),
+      );
+    },
+  );
+});
 
 // ============================================================================
 // V2 Invalid Bearer Token (QUAYIO-2183)
