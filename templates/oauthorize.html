@@ -1,25 +1,14 @@
 {% extends "base.html" %}
 
 {% block title %}
-  <title>Authorize {{ application.name }} · Quay</title>
+  <title ng-non-bindable>Authorize {{ application.name }} · Quay</title>
 {% endblock %}
 
 {% block body_content %}
-  <div class="container" ng-if="user.anonymous">
-    <div class="col-sm-6 col-sm-offset-3">
-      <div class="user-setup"></div>
-    </div>
-  </div>
-
-  <div class="container auth-container" ng-if="!user.anonymous">
+  <div class="container auth-container" ng-non-bindable>
     <div class="auth-header">
-      <span class="avatar" size="48" data="{{ application.avatar }}"></span>
-      <h2><a href="{{ application.url }}" ng-safenewtab>{{ application.name }}</a></h2>
-      <h4>
-        <span class="avatar" size="24" data="{{ application.organization.avatar }}"
-              style="vertical-align: middle; margin-right: 4px;"></span>
-        <span style="vertical-align: middle">{{ application.organization.name }}</span>
-      </h4>
+      <h2>{{ application.name }}</h2>
+      <h4>{{ application.organization.name }}</h4>
     </div>
 
     <div class="auth-scopes">
@@ -91,7 +80,7 @@
 
 
   <!-- Modal message dialog -->
-  <div class="modal fade" id="confirmAuthorizeModal">
+  <div class="modal fade" id="confirmAuthorizeModal" ng-non-bindable>
     <div class="modal-dialog">
       <div class="modal-content">
         <div class="modal-header">
@@ -125,6 +114,5 @@
       </div><!-- /.modal-content -->
     </div><!-- /.modal-dialog -->
   </div><!-- /.modal -->
-
 
 {% endblock %}
