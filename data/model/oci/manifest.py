@@ -424,7 +424,7 @@ def is_child_manifest(manifest_id: int):
     return ManifestChild.select().where(ManifestChild.child_manifest == manifest_id).exists()
 
 
-def connect_blobs(manifest: ManifestInterface, blob_ids: set[int], repository_id: int):
+def connect_blobs(manifest: Manifest, blob_ids: set[int], repository_id: int):
     manifest_blobs = [
         dict(manifest=manifest, repository=repository_id, blob=blob_id) for blob_id in blob_ids
     ]
@@ -495,6 +495,30 @@ def _create_manifest(
 
         return None
 
+    # read the manifest's labels before anything is written: a failure here must reject the manifest
+    # rather than leave it stored without its labels.
+    try:
+        manifest_labels = manifest_interface_instance.get_manifest_labels(retriever)
+    except ManifestException as ex:
+        logger.exception(
+            "Could not load labels for manifest `%s`",
+            manifest_interface_instance.digest,
+        )
+        if raise_on_error:
+            raise CreateManifestException(str(ex))
+
+        return None
+
+    non_string_keys = sorted(
+        key for key, value in (manifest_labels or {}).items() if not isinstance(value, str)
+    )
+    if non_string_keys:
+        msg = f"label values must be strings: {', '.join(non_string_keys)}"
+        if raise_on_error:
+            raise CreateManifestException(msg)
+
+        return None
+
     # Load, parse and get/create the child manifests, if any.
     child_manifest_refs = manifest_interface_instance.child_manifests(retriever)
     child_manifest_rows = {}
@@ -524,8 +548,20 @@ def _create_manifest(
             if child_manifest is None:
                 continue
 
-            # Retrieve its labels.
-            labels = child_manifest.get_manifest_labels(retriever)
+            # Retrieve its labels. A child that is already stored but cannot be parsed (it was written
+            # before manifests were validated ahead of the commit) must not block the push;
+            # a new child is validated when it's created below.
+            try:
+                labels = child_manifest.get_manifest_labels(retriever)
+            except ManifestException as me:
+                logger.warning(
+                    "Could not load labels for child manifest `%s` of `%s`; ignoring: `%s`",
+                    child_manifest.digest,
+                    manifest_interface_instance.digest,
+                    me,
+                )
+                labels = {}
+
             if labels is None and not isinstance(child_manifest, ManifestListInterface):
                 if raise_on_error:
                     raise CreateManifestException("Unable to retrieve manifest labels")
@@ -613,9 +649,8 @@ def _create_manifest(
         # Define the labels for the manifest (if any).
         # TODO: Once the old data model is gone, turn this into a batch operation and make the label
         # application to the manifest occur under the transaction.
-        labels = manifest_interface_instance.get_manifest_labels(retriever)
-        if labels:
-            for key, value in labels.items():
+        if manifest_labels:
+            for key, value in manifest_labels.items():
                 # NOTE: There can technically be empty label keys via Dockerfile's. We ignore any
                 # such `labels`, as they don't really mean anything.
                 if not key:
@@ -628,7 +663,7 @@ def _create_manifest(
         # on the manifest or its resulting tags). We only return those labels either defined on
         # the manifest or shared amongst all the child manifests. We intersect amongst all child manifests
         # to ensure that any action performed is defined in all manifests.
-        labels_to_apply = labels or {}
+        labels_to_apply = manifest_labels or {}
         if child_manifest_label_dicts:
             labels_to_apply = child_manifest_label_dicts[0].items()
             for child_manifest_label_dict in child_manifest_label_dicts[1:]:
