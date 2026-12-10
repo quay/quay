@@ -182,6 +182,25 @@ class OCIManifest(ManifestInterface):
 
         Raises a ManifestException on failure.
         """
+        invalid_keys = non_string_value_keys(self.annotations)
+        if invalid_keys:
+            msg = f"annotation values must be strings: {', '.join(invalid_keys)}"
+            raise MalformedOCIManifest(msg)
+
+        # descriptors carry their own annotations, which must be strings as well
+        descriptors = {"config": self._parsed[OCI_MANIFEST_CONFIG_KEY]}
+        for index, layer in enumerate(self._parsed.get(OCI_MANIFEST_LAYERS_KEY) or []):
+            descriptors[f"layers[{index}]"] = layer
+
+        if self._parsed.get(OCI_MANIFEST_SUBJECT_KEY) is not None:
+            descriptors["subject"] = self._parsed[OCI_MANIFEST_SUBJECT_KEY]
+
+        for location, descriptor in descriptors.items():
+            invalid_keys = non_string_value_keys(descriptor.get(OCI_MANIFEST_ANNOTATIONS_KEY))
+            if invalid_keys:
+                msg = f"{location} annotation values must be strings: {', '.join(invalid_keys)}"
+                raise MalformedOCIManifest(msg)
+
         if self.is_image_manifest:
             # Only image manifests carry an image config; artifacts with their own config media type
             # are not parsed. Validating here rejects a bad config before the manifest is written.
@@ -193,11 +212,6 @@ class OCIManifest(ManifestInterface):
             if invalid_keys:
                 msg = f"config label values must be strings: {', '.join(invalid_keys)}"
                 raise MalformedOCIManifest(msg)
-
-        invalid_keys = non_string_value_keys(self.annotations)
-        if invalid_keys:
-            msg = f"annotation values must be strings: {', '.join(invalid_keys)}"
-            raise MalformedOCIManifest(msg)
 
     @property
     def is_manifest_list(self):
