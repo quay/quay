@@ -105,7 +105,15 @@ test.describe('Account Settings', {tag: ['@user']}, () => {
   test.describe('Billing Information', {tag: ['@feature:BILLING']}, () => {
     test('billing tab shows invoice email settings', async ({
       authenticatedPage,
+      userClient,
     }) => {
+      // This account is shared across runs and the test saves invoice_email as
+      // true, so start from receipts disabled using the API the modal uses.
+      const reset = await userClient.put('/api/v1/user/', {
+        invoice_email: false,
+      });
+      expect(reset.status()).toBe(200);
+
       await authenticatedPage.goto(`/user/${username}?tab=Settings`);
 
       // Navigate to billing tab

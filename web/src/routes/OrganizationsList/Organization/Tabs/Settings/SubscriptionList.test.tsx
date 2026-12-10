@@ -83,6 +83,19 @@ describe('SubscriptionList', () => {
     expect(
       screen.getByRole('button', {name: 'Attach subscriptions'}),
     ).toBeDisabled();
+    // ...and the page says why, without hiding the organization rows.
+    expect(
+      screen.getByText('Unable to load your Customer Portal subscriptions'),
+    ).toBeVisible();
+  });
+
+  it('does not warn about the personal lookup when it succeeded', () => {
+    mockSubscriptions({userSubscriptions: [attachableSubscription]});
+    renderList();
+
+    expect(
+      screen.queryByText('Unable to load your Customer Portal subscriptions'),
+    ).not.toBeInTheDocument();
   });
 
   it('enables Attach once the personal subscriptions have loaded', () => {

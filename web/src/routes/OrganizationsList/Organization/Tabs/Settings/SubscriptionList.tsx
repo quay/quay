@@ -30,6 +30,7 @@ export function SubscriptionList({
     error,
     enabled,
     userSubscriptionsLoading,
+    userSubscriptionsError,
   } = useMarketplaceSubscriptions(organizationName, user?.username);
   const isPersonal = organizationName === user?.username;
   const subscriptions = isPersonal ? userSubscriptions : orgSubscriptions;
@@ -75,6 +76,21 @@ export function SubscriptionList({
           </Button>
         </Flex>
       )}
+      {enabled &&
+        !isPersonal &&
+        organization?.is_admin &&
+        userSubscriptionsError && (
+          <Alert
+            isInline
+            variant="warning"
+            title="Unable to load your Customer Portal subscriptions"
+            className="pf-v6-u-mb-lg"
+          >
+            No subscription can be attached right now. This can happen if your
+            account is not linked to the Customer Portal. The subscriptions
+            already attached to {organizationName} are shown below.
+          </Alert>
+        )}
       {loading ? (
         <Skeleton height="200px" screenreaderText="Loading subscriptions" />
       ) : error ? (

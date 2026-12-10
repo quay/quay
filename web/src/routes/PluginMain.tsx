@@ -20,7 +20,7 @@ import axiosIns from 'src/libs/axios';
 import {LoadingPage} from 'src/components/LoadingPage';
 import SystemStatusBanner from 'src/components/SystemStatusBanner';
 import {UIProvider} from 'src/contexts/UIContext';
-import {billingRoutes} from './BillingRoutes';
+import {pluginBillingRoutes} from './BillingRoutes';
 
 // Lazy load route components for better performance
 const OrganizationsList = lazy(
@@ -55,7 +55,7 @@ const NavigationRoutes = [
     path: NavigationPath.organizationsList,
     Component: <OrganizationsList />,
   },
-  ...billingRoutes,
+  ...pluginBillingRoutes,
   {
     path: NavigationPath.organizationDetail,
     Component: <Organization />,

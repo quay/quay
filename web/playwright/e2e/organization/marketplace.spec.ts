@@ -104,25 +104,6 @@ const privateResponse = {
   privateCount: 0,
 };
 
-// Plan information derives private repository capacity from the plan catalog.
-// The app requests /api/v1/plans/ (trailing slash) and reads `plans` from it.
-const plansCatalogResponse = {
-  plans: [
-    {
-      stripeId: 'free',
-      title: 'Free',
-      price: 0,
-      privateRepos: 0,
-      audience: 'Free for open source',
-      deprecated: false,
-      bus_features: false,
-      free_trial_days: 0,
-      superseded_by: null,
-      plans_page_hidden: false,
-    },
-  ],
-};
-
 async function enableMarketplace(page: Page): Promise<void> {
   await page.route('**/config', async (route) => {
     const response = await route.fetch();
@@ -209,9 +190,6 @@ test.describe('Marketplace Subscriptions', {tag: ['@marketplace']}, () => {
 
     await enableMarketplace(authenticatedPage);
     await mockCommonEndpoints(authenticatedPage);
-    await authenticatedPage.route('**/api/v1/plans/', async (route) => {
-      await route.fulfill({json: plansCatalogResponse});
-    });
     await authenticatedPage.route(
       `**/api/v1/organization/${org.name}/plan`,
       async (route) => {
@@ -289,14 +267,17 @@ test.describe('Marketplace Subscriptions', {tag: ['@marketplace']}, () => {
   test('shows unlimited private repos for unlimited subscription SKU', async ({
     authenticatedPage,
     api,
+    quayConfig,
   }) => {
+    // Capacity comes from the real plan catalog, which needs billing on the server.
+    test.skip(
+      quayConfig?.features?.BILLING !== true,
+      'Requires Billing enabled for the plan catalog',
+    );
     const org = await api.organization('mktunlim');
 
     await enableMarketplace(authenticatedPage);
     await mockCommonEndpoints(authenticatedPage);
-    await authenticatedPage.route('**/api/v1/plans/', async (route) => {
-      await route.fulfill({json: plansCatalogResponse});
-    });
     await authenticatedPage.route(
       `**/api/v1/organization/${org.name}/private`,
       async (route) => {
