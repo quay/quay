@@ -31,6 +31,7 @@ from data.database import close_db_filter, configure, db
 from data.model.user import LoginWrappedDBUser
 from data.userfiles import Userfiles
 from endpoints.api import api_bp
+from endpoints.blobstream import blobstream_bp
 from endpoints.v1 import v1_bp
 from endpoints.v2 import v2_bp
 from endpoints.web import web
@@ -71,7 +72,15 @@ class MockGlobalLock:
 INIT_DB_PATH = 0
 
 
-__all__ = ["init_db_path", "database_uri", "sqlitedb_file", "appconfig", "initialized_db", "app"]
+__all__ = [
+    "init_db_path",
+    "database_uri",
+    "sqlitedb_file",
+    "appconfig",
+    "initialized_db",
+    "app",
+    "mock_dns_for_ssrf_validation",
+]
 
 
 @pytest.fixture(scope="session")
@@ -480,6 +489,7 @@ def app(appconfig, initialized_db):
     app.register_blueprint(web, url_prefix="/")
     app.register_blueprint(v1_bp, url_prefix="/v1")
     app.register_blueprint(v2_bp, url_prefix="/v2")
+    app.register_blueprint(blobstream_bp, url_prefix="/_upstream_proxy")
     app.register_blueprint(webhooks, url_prefix="/webhooks")
 
     app.config.update(appconfig)
@@ -490,3 +500,22 @@ def app(appconfig, initialized_db):
 
     with app.app_context():
         yield app
+
+
+@pytest.fixture()
+def mock_dns_for_ssrf_validation():
+    """
+    Mocks the DNS validation for tests that rely on SSRF validation module so tests using bogus
+    domains (for instance example.com) do not depend on DNS.
+
+    Only patches the socket reference inside util.security.ssrf to allow the requests library
+    to resolve properly and the SSRF checks themselves (like verification of hostname schema,
+    blocked IP ranges and blacklist) all work as intended. The fixture is opt-in with
+
+    @pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
+
+    This makes other DNS validation tests work without change.
+    """
+    with patch("util.security.ssrf._getaddrinfo") as mock_dns:
+        mock_dns.return_value = [(2, 1, 6, "", ("93.184.216.34", 0))]
+        yield mock_dns

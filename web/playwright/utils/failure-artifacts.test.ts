@@ -108,7 +108,7 @@ describe('collectJaegerSpans', () => {
     expect(result).toEqual({
       ok: false,
       reason:
-        'no spans for trace abc123 (likely cause: requests made without the per-test traceparent header, e.g. a spec-local request context, are not attributable)',
+        'no spans for trace abc123 (likely cause: requests made without the per-test traceparent header, e.g. a context created in beforeAll/afterAll or a worker-scoped context, are not attributable)',
     });
   });
 
@@ -129,6 +129,29 @@ describe('collectJaegerSpans', () => {
     if (result.ok === false) {
       expect(result.reason).toMatch(/^malformed response:/);
     }
+  });
+
+  it('reports no spans when Jaeger answers 404 trace not found', async () => {
+    const fetchFn = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      statusText: 'Not Found',
+      text: async () =>
+        JSON.stringify({errors: [{code: 404, msg: 'trace not found'}]}),
+    });
+    const sleepFn = vi.fn().mockResolvedValue(undefined);
+    const result = await collectJaegerSpans('abc123', {
+      queryUrl: 'http://jaeger.example',
+      fetchFn: fetchFn as unknown as typeof fetch,
+      sleepFn,
+      deadlineMs: 30,
+      retryDelayMs: 1,
+    });
+    expect(result).toEqual({
+      ok: false,
+      reason:
+        'no spans for trace abc123 (likely cause: requests made without the per-test traceparent header, e.g. a context created in beforeAll/afterAll or a worker-scoped context, are not attributable)',
+    });
   });
 
   it('reports the HTTP status when Jaeger responds with an error', async () => {

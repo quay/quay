@@ -25,6 +25,18 @@ import {API_URL} from '../../utils/config';
 const DOCKER_MANIFEST_V2 =
   'application/vnd.docker.distribution.manifest.v2+json';
 
+// Accept both Docker and OCI manifest types. pushImage() copies the image with
+// skopeo's default format, which is OCI when the upstream image
+// (quay.io/prometheus/busybox:latest) is published as an OCI index. With a
+// Docker-only Accept, Quay falls back to a synthetic schema1 manifest that has
+// no layers/config, breaking the tag-fetch tests below.
+const ACCEPT_MANIFESTS = [
+  DOCKER_MANIFEST_V2,
+  'application/vnd.docker.distribution.manifest.list.v2+json',
+  'application/vnd.oci.image.manifest.v1+json',
+  'application/vnd.oci.image.index.v1+json',
+].join(', ');
+
 test.describe('V2 Registry API', {tag: ['@api', '@v2', '@container']}, () => {
   // Tests share state (orgName, repoName, manifestDigest) and must run
   // sequentially — e.g. "delete manifest by digest" invalidates the digest
@@ -75,7 +87,7 @@ test.describe('V2 Registry API', {tag: ['@api', '@v2', '@container']}, () => {
       {
         headers: {
           authorization: `Bearer ${v2Token}`,
-          Accept: DOCKER_MANIFEST_V2,
+          Accept: ACCEPT_MANIFESTS,
         },
       },
     );
@@ -139,7 +151,7 @@ test.describe('V2 Registry API', {tag: ['@api', '@v2', '@container']}, () => {
       {
         headers: {
           authorization: `Bearer ${v2Token}`,
-          Accept: DOCKER_MANIFEST_V2,
+          Accept: ACCEPT_MANIFESTS,
         },
       },
     );
@@ -400,7 +412,7 @@ test.describe('V2 Blob Delete', {tag: ['@api', '@v2', '@container']}, () => {
         {
           headers: {
             authorization: `Bearer ${v2Token}`,
-            Accept: DOCKER_MANIFEST_V2,
+            Accept: ACCEPT_MANIFESTS,
           },
         },
       );
@@ -635,7 +647,7 @@ test.describe('V2 Invalid Bearer Token', {tag: ['@api', '@v2']}, () => {
 // ============================================================================
 
 test.describe('V2 Auth POST', {tag: ['@api', '@v2']}, () => {
-  test('POST /v2/auth returns token or method-not-allowed', async ({
+  test('POST /v2/auth is not allowed; token auth is GET only', async ({
     request,
     cachedQuayConfig,
   }) => {
@@ -652,10 +664,11 @@ test.describe('V2 Auth POST', {tag: ['@api', '@v2']}, () => {
         )}`,
       },
     });
-    expect([200, 405]).toContain(resp.status());
-    if (resp.status() === 200) {
-      const body = await resp.json();
-      expect(body.token).toBeTruthy();
-    }
+    expect(resp.status()).toBe(405);
+    const allow = (resp.headers()['allow'] ?? '')
+      .split(',')
+      .map((m) => m.trim());
+    expect(allow).toContain('GET');
+    expect(allow).not.toContain('POST');
   });
 });

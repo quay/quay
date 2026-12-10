@@ -4,7 +4,8 @@
     "MintMaker (Konflux Renovate) config for quay/quay.",
     "Each update type is grouped into one PR per base branch and runs once a week, on its own day, inside a 02:00-08:59 UTC window. MintMaker runs every few hours, so a window holds two runs: the first opens the PR, the second can merge it once CI has passed.",
     "Automerge is on, but master and the redhat-* branches require the all-green check and one code-owner approval, so a PR merges only after review.",
-    "Vulnerability fixes ignore the weekly schedule, the grouping and the PR limits (Renovate vulnerabilityAlerts defaults: schedule [], groupName null, prConcurrentLimit 0), so CVE PRs stay immediate."
+    "Vulnerability fixes ignore the weekly schedule, the grouping and the PR limits (Renovate vulnerabilityAlerts defaults: schedule [], groupName null, prConcurrentLimit 0), so CVE PRs stay immediate.",
+    "Do not set branchConcurrentLimit. Renovate counts existing branches across every base branch, so a small limit stops all new branches, including vulnerability fixes. MintMaker sets it to 0 and its docs advise against changing it."
   ],
   "vulnerabilityAlerts": {
     "enabled": true
@@ -13,6 +14,19 @@
   "dependencyDashboard": false,
   "extends": [
     "github>konflux-ci/mintmaker-presets:cve-automerge-all"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update the ART runtime base image from the UBI tag",
+      "managerFilePatterns": ["/^Containerfile\\.art$/"],
+      "matchStrings": [
+        "(?:registry\\.redhat\\.io|registry\\.access\\.redhat\\.com)/ubi9/ubi-minimal:(?<currentValue>9\\.[0-9]+(?:-[0-9]+)?)"
+      ],
+      "depNameTemplate": "registry.access.redhat.com/ubi9/ubi-minimal",
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "redhat"
+    }
   ],
   "gitIgnoredAuthors": ["github-actions[bot]@users.noreply.github.com"],
   "baseBranchPatterns": [
@@ -29,17 +43,10 @@
     "/^redhat-5\\.\\d+$/"
   ],
   "prConcurrentLimit": 4,
-  "branchConcurrentLimit": 4,
   "prHourlyLimit": 1,
   "postUpdateOptions": ["gomodTidy"],
   "timezone": "Etc/UTC",
   "updateNotScheduled": false,
-  "rpm-lockfile": {
-    "lockFileMaintenance": {
-      "description": "RPM lockfile refreshes follow the rpm-lockfile weekly window below. MintMaker's global lockFileMaintenance schedule is applied after packageRules, so it has to be set here.",
-      "schedule": ["* 2-8 * * 6"]
-    }
-  },
   "packageRules": [
     {
       "description": "Disable major version bumps for non-tekton managers",
@@ -80,15 +87,36 @@
       "automerge": true
     },
     {
-      "description": "Tekton: Friday 02:00-08:59 UTC. No groupName here: MintMaker's global config already groups the tekton-catalog references into one PR per base branch.",
-      "matchManagers": ["tekton"],
-      "schedule": ["* 2-8 * * 5"],
+      "description": "Do not apply the ART runtime manager on master",
+      "matchManagers": ["custom.regex"],
+      "matchBaseBranches": ["master"],
+      "matchPackageNames": ["registry.access.redhat.com/ubi9/ubi-minimal"],
+      "enabled": false
+    },
+    {
+      "description": "Let the custom manager synchronize the pinned ART runtime base on release branches",
+      "matchManagers": ["dockerfile"],
+      "matchBaseBranches": ["/^redhat-/"],
+      "matchFileNames": ["Containerfile.art"],
+      "matchPackageNames": ["registry.redhat.io/ubi9/ubi-minimal"],
+      "enabled": false
+    },
+    {
+      "description": "Update the ART runtime base on release branches and follow the Thursday Docker schedule",
+      "matchManagers": ["custom.regex"],
+      "matchBaseBranches": ["/^redhat-/"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["registry.access.redhat.com/ubi9/ubi-minimal"],
+      "versioning": "redhat",
+      "groupName": "Quay UBI runtime base image",
+      "groupSlug": "quay-ubi-runtime",
+      "schedule": ["* 2-8 * * 4"],
       "automerge": true
     },
     {
-      "description": "RPM lockfile: Saturday 02:00-08:59 UTC (see rpm-lockfile.lockFileMaintenance above). A lockfile refresh is already one PR per base branch.",
-      "matchManagers": ["rpm-lockfile"],
-      "schedule": ["* 2-8 * * 6"],
+      "description": "Tekton: Friday 02:00-08:59 UTC. No groupName here: MintMaker's global config already groups the tekton-catalog references into one PR per base branch.",
+      "matchManagers": ["tekton"],
+      "schedule": ["* 2-8 * * 5"],
       "automerge": true
     }
   ],

@@ -15,6 +15,7 @@ from workers.notificationworker.models_pre_oci import pre_oci_model
 from workers.notificationworker.notificationworker import NotificationWorker
 
 
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestNamespaceNotificationDispatch:
     @pytest.fixture(autouse=True)
     def setup(self, initialized_db):
