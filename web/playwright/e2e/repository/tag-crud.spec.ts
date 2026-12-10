@@ -1,5 +1,4 @@
-import {test, expect} from '../../fixtures';
-import {TEST_USERS} from '../../global-setup';
+import {test, expect, getTestUsers} from '../../fixtures';
 import {ApiClient} from '../../utils/api';
 import {pushImage, pushMultiArchImage} from '../../utils/container';
 
@@ -7,6 +6,12 @@ test.describe(
   'Repository Details - Tag CRUD, Labels & Navigation',
   {tag: ['@tags', '@repository', '@container']},
   () => {
+    let user: {username: string; password: string};
+
+    test.beforeAll(({cachedQuayConfig}) => {
+      user = getTestUsers(cachedQuayConfig).user;
+    });
+
     // Shared repo for read-only tests (rendering, navigation, popover, labels)
     let sharedRepo: {namespace: string; name: string; fullName: string};
 
@@ -16,28 +21,28 @@ test.describe(
 
       const api = new ApiClient(userContext.request);
       const repoName = `tag-crud-${Date.now()}`;
-      await api.createRepository(TEST_USERS.user.username, repoName, 'private');
+      await api.createRepository(user.username, repoName, 'private');
 
       sharedRepo = {
-        namespace: TEST_USERS.user.username,
+        namespace: user.username,
         name: repoName,
-        fullName: `${TEST_USERS.user.username}/${repoName}`,
+        fullName: `${user.username}/${repoName}`,
       };
 
       await pushImage(
         sharedRepo.namespace,
         sharedRepo.name,
         'latest',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       await pushMultiArchImage(
         sharedRepo.namespace,
         sharedRepo.name,
         'manifestlist',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
     });
 
@@ -210,8 +215,8 @@ test.describe(
         repo.namespace,
         repo.name,
         'v1',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       await authenticatedPage.goto(`/repository/${repo.fullName}?tab=tags`);
@@ -250,8 +255,8 @@ test.describe(
         repo.namespace,
         repo.name,
         'v1',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       await authenticatedPage.goto(`/repository/${repo.fullName}?tab=tags`);
@@ -294,8 +299,8 @@ test.describe(
         repo.namespace,
         repo.name,
         'v1',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       await authenticatedPage.goto(`/repository/${repo.fullName}?tab=tags`);
@@ -335,15 +340,15 @@ test.describe(
         repo.namespace,
         repo.name,
         'tag1',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
       await pushImage(
         repo.namespace,
         repo.name,
         'tag2',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       await authenticatedPage.goto(`/repository/${repo.fullName}?tab=tags`);
@@ -383,8 +388,8 @@ test.describe(
         repo.namespace,
         repo.name,
         'v1',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       await authenticatedPage.goto(`/repository/${repo.fullName}?tab=tags`);
@@ -427,8 +432,8 @@ test.describe(
         repo.namespace,
         repo.name,
         'v1',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       const errorMessage = `Must start with a letter, digit or underscore. Only letters, digits, underscores, hyphens and periods allowed. Max 128 characters.`;
@@ -492,8 +497,8 @@ test.describe(
         repo.namespace,
         repo.name,
         'v1',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       await authenticatedPage.route(
@@ -540,8 +545,8 @@ test.describe(
         repo.namespace,
         repo.name,
         'v1',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       await authenticatedPage.goto(`/repository/${repo.fullName}?tab=tags`);
@@ -609,8 +614,8 @@ test.describe(
         repo.namespace,
         repo.name,
         'v1',
-        TEST_USERS.user.username,
-        TEST_USERS.user.password,
+        user.username,
+        user.password,
       );
 
       await authenticatedPage.route('**/labels', async (route) => {
@@ -653,6 +658,56 @@ test.describe(
       await expect(
         authenticatedPage.getByText('Could not create labels'),
       ).toBeVisible();
+    });
+
+    test('keeps a label added before the labels fetch resolves', async ({
+      authenticatedPage,
+      api,
+    }) => {
+      const repo = await api.repository();
+      await pushImage(
+        repo.namespace,
+        repo.name,
+        'v1',
+        user.username,
+        user.password,
+      );
+
+      await authenticatedPage.route('**/labels', async (route) => {
+        if (route.request().method() === 'GET') {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        await route.continue();
+      });
+
+      await authenticatedPage.goto(`/repository/${repo.fullName}?tab=tags`);
+      await expect(
+        authenticatedPage.getByRole('link', {name: 'v1'}),
+      ).toBeVisible();
+
+      const tagRow = authenticatedPage.getByTestId('table-entry').filter({
+        has: authenticatedPage.getByRole('link', {name: 'v1'}),
+      });
+
+      const labelsResponse = authenticatedPage.waitForResponse(
+        (resp) =>
+          resp.url().includes('/labels') && resp.request().method() === 'GET',
+      );
+      await tagRow.getByRole('button', {name: 'Tag actions kebab'}).click();
+      await authenticatedPage.getByText('Edit labels').click();
+      await authenticatedPage.getByText('Add new label').click();
+      await authenticatedPage
+        .locator('input[placeholder="key=value"]')
+        .fill('foo=bar');
+      await authenticatedPage.getByText('Mutable labels').click();
+      await labelsResponse;
+
+      await expect(
+        authenticatedPage.locator('#mutable-labels .label-content'),
+      ).toContainText('foo=bar');
+      await expect(
+        authenticatedPage.getByRole('button', {name: 'Save Labels'}),
+      ).toBeEnabled();
     });
 
     // --- Search and filter tests against shared repo ---

@@ -62,6 +62,26 @@ fi
 # Extract the job name (last path component before build ID)
 JOB_NAME=$(basename "$GCS_JOB_PATH")
 
+# --- Bucket Resolution ---
+# Prow links still name gs/test-platform-results, which refuses anonymous
+# reads; the run's artifacts are served from the bucket its public
+# prowjob.json status.url names, else test-platform-results-public.
+PUBLIC_BUCKET="test-platform-results-public"
+if curl -sfL "${CURL_TIMEOUT[@]}" --head "https://storage.googleapis.com/${GCS_BUCKET}/${GCS_JOB_PATH}/${BUILD_ID}/prowjob.json" >/dev/null 2>&1; then
+  echo "Bucket: gs/${GCS_BUCKET} (readable as given)" >&2
+else
+  RESOLVED_BUCKET="$PUBLIC_BUCKET"
+  RESOLVED_REASON="default public bucket"
+  STATUS_URL=$(curl -sfL "${CURL_TIMEOUT[@]}" "${CURL_MAXSIZE[@]}" "https://storage.googleapis.com/${PUBLIC_BUCKET}/${GCS_JOB_PATH}/${BUILD_ID}/prowjob.json" 2>/dev/null | jq -r '.status.url // empty' 2>/dev/null || true)
+  if [[ "$STATUS_URL" =~ /view/gs/([^/]+)/ && "${BASH_REMATCH[1]}" != "$GCS_BUCKET" ]] &&
+    curl -sfL "${CURL_TIMEOUT[@]}" --head "https://storage.googleapis.com/${BASH_REMATCH[1]}/${GCS_JOB_PATH}/${BUILD_ID}/prowjob.json" >/dev/null 2>&1; then
+    RESOLVED_BUCKET="${BASH_REMATCH[1]}"
+    RESOLVED_REASON="named by prowjob.json status.url"
+  fi
+  echo "Bucket: gs/${RESOLVED_BUCKET} (gs/${GCS_BUCKET} not readable anonymously; ${RESOLVED_REASON})" >&2
+  GCS_BUCKET="$RESOLVED_BUCKET"
+fi
+
 GCS_BASE="https://storage.googleapis.com/${GCS_BUCKET}/${GCS_JOB_PATH}/${BUILD_ID}"
 GCSWEB_BASE="https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/${GCS_BUCKET}/${GCS_JOB_PATH}/${BUILD_ID}"
 PROW_URL="https://prow.ci.openshift.org/view/gs/${GCS_BUCKET}/${GCS_JOB_PATH}/${BUILD_ID}"
@@ -700,6 +720,27 @@ if [ "$HAS_JAEGER_TRACES" != "true" ]; then
   echo "  Not available: valid Jaeger trace artifacts" >&2
 fi
 
+# Mailpit is deployed by its own sibling step; its log, result and API URL
+# answer whether mail tests had a mail server. An absent step (a job without
+# Mailpit) leaves every record unavailable.
+MAILPIT_STEP_BASE="${WORKFLOW_BASE}/quay-deploy-mailpit"
+mkdir -p "$WORK_DIR/mailpit"
+MAILPIT_RECORDS=()
+for mailpit_file in build-log.txt finished.json artifacts/mailpit_api; do
+  mailpit_path="$WORK_DIR/mailpit/$(basename "$mailpit_file")"
+  if curl -sfL "${CURL_TIMEOUT[@]}" "${CURL_MAXSIZE[@]}" \
+    "${MAILPIT_STEP_BASE}/${mailpit_file}" -o "$mailpit_path" 2>/dev/null && [ -s "$mailpit_path" ] &&
+    { [ "$mailpit_file" != finished.json ] || jq -e . "$mailpit_path" >/dev/null 2>&1; }; then
+    echo "  Downloaded Mailpit step file: ${mailpit_file}" >&2
+    MAILPIT_RECORDS+=("$(jq -nc --arg url "${MAILPIT_STEP_BASE}/${mailpit_file}" --arg path "$mailpit_path" '{source_url: $url, local_path: $path, status: "downloaded"}')")
+  else
+    rm -f "$mailpit_path"
+    MAILPIT_RECORDS+=("$(jq -nc --arg url "${MAILPIT_STEP_BASE}/${mailpit_file}" '{source_url: $url, local_path: null, status: "unavailable"}')")
+  fi
+done
+rmdir "$WORK_DIR/mailpit" 2>/dev/null || true
+MAILPIT_JSON=$(printf '%s\n' "${MAILPIT_RECORDS[@]}" | jq -sc '{build_log: .[0], finished: .[1], api_url: .[2]}')
+
 CONTAINER_LOG_FILES_JSON=$(json_array "${CONTAINER_LOG_FILES[@]}")
 REDACTED_CONTAINER_LOG_FILES_JSON=$(json_array "${REDACTED_CONTAINER_LOG_FILES[@]}")
 JAEGER_TRACE_FILES_JSON=$(json_array "${JAEGER_TRACE_FILES[@]}")
@@ -745,6 +786,8 @@ AUTH_MODE_REASON="collector sends no credentials; all GCS requests use the publi
 # Attachment paths in results.json are absolute container paths under
 # .../test-results/<dir>/<file>; the <dir>/<file> tail is uploaded next to
 # results.json, so map it onto ARTIFACT_BASE for a browsable URL.
+# JSON whose size grows with the run goes in by --slurpfile, not argv: Linux
+# refuses to exec a command with any single argument over 128 KiB.
 jq \
   --arg build_id "$BUILD_ID" \
   --arg job_name "$JOB_NAME" \
@@ -757,10 +800,11 @@ jq \
   --argjson has_build_log "$HAS_BUILD_LOG" \
   --argjson has_container_logs "$HAS_CONTAINER_LOGS" \
   --argjson has_jaeger_traces "$HAS_JAEGER_TRACES" \
-  --argjson container_log_files "$CONTAINER_LOG_FILES_JSON" \
-  --argjson redacted_container_log_files "$REDACTED_CONTAINER_LOG_FILES_JSON" \
-  --argjson jaeger_trace_files "$JAEGER_TRACE_FILES_JSON" \
+  --slurpfile container_log_files <(printf '%s' "$CONTAINER_LOG_FILES_JSON") \
+  --slurpfile redacted_container_log_files <(printf '%s' "$REDACTED_CONTAINER_LOG_FILES_JSON") \
+  --slurpfile jaeger_trace_files <(printf '%s' "$JAEGER_TRACE_FILES_JSON") \
   --arg jaeger_artifact_base_url "$JAEGER_ARTIFACT_BASE" \
+  --slurpfile mailpit <(printf '%s' "$MAILPIT_JSON") \
   --arg prowjob_url "$PROWJOB_URL" \
   --arg prowjob_path "$PROWJOB_PATH" \
   --arg prowjob_status "$PROWJOB_STATUS" \
@@ -784,10 +828,10 @@ jq \
   --arg step_build_log_url "$BUILD_LOG_URL" \
   --arg step_build_log_path "$STEP_BUILD_LOG_PATH" \
   --arg step_build_log_status "$STEP_BUILD_LOG_STATUS" \
-  --argjson junit "$JUNIT_RECORDS_JSON" \
-  --argjson attachment_status_map "$ATTACHMENT_STATUS_MAP_JSON" \
-  --argjson evidence_gaps "$EVIDENCE_GAPS_JSON" \
-  --argjson builder_diagnostics "$BUILDER_DIAGNOSTICS_JSON" \
+  --slurpfile junit <(printf '%s' "$JUNIT_RECORDS_JSON") \
+  --slurpfile attachment_status_map <(printf '%s' "$ATTACHMENT_STATUS_MAP_JSON") \
+  --slurpfile evidence_gaps <(printf '%s' "$EVIDENCE_GAPS_JSON") \
+  --slurpfile builder_diagnostics <(printf '%s' "$BUILDER_DIAGNOSTICS_JSON") \
   --arg source_image_digest "$SOURCE_IMAGE_DIGEST" \
   --arg source_image_digest_reason "$SOURCE_IMAGE_DIGEST_REASON" \
   --arg release_config_revision "$RELEASE_CONFIG_REVISION" \
@@ -799,7 +843,7 @@ jq \
   def nullify: if . == "" then null else . end;
   def with_attachment_status:
     . as $a
-    | (if $a.url != null then ($attachment_status_map[$a.url] // {status: null, reason: null})
+    | (if $a.url != null then ($attachment_status_map[0][$a.url] // {status: null, reason: null})
        elif $a.body != null then {status: "inline", reason: "attachment body embedded in results.json"}
        else {status: "missing", reason: "no attachment path in results.json"} end) as $st
     | {name: $a.name, path: $a.path, url: $a.url} + $st;
@@ -830,7 +874,7 @@ jq \
       prowjob: { source_url: $prowjob_url, local_path: ($prowjob_path | nullify), status: $prowjob_status },
       clone_records: { source_url: $clone_records_url, local_path: ($clone_records_path | nullify), status: $clone_records_status },
       finished: { source_url: $finished_url, local_path: ($finished_path | nullify), status: $finished_status },
-      junit: $junit,
+      junit: $junit[0],
       provenance: {
         source_image_digest: { value: ($source_image_digest | nullify), reason: ($source_image_digest_reason | nullify) },
         release_config_revision: { value: ($release_config_revision | nullify), reason: ($release_config_revision_reason | nullify) },
@@ -845,12 +889,13 @@ jq \
       },
       has_container_logs: $has_container_logs,
       has_jaeger_traces: $has_jaeger_traces,
-      container_log_files: $container_log_files,
-      redacted_container_log_files: $redacted_container_log_files,
-      jaeger_trace_files: $jaeger_trace_files,
+      container_log_files: $container_log_files[0],
+      redacted_container_log_files: $redacted_container_log_files[0],
+      jaeger_trace_files: $jaeger_trace_files[0],
       jaeger_artifact_base_url: $jaeger_artifact_base_url,
-      evidence_gaps: $evidence_gaps,
-      builder_diagnostics: $builder_diagnostics,
+      mailpit: $mailpit[0],
+      evidence_gaps: $evidence_gaps[0],
+      builder_diagnostics: $builder_diagnostics[0],
       global_setup_failure: ($total == 0),
       stats: {
         total: $total,
