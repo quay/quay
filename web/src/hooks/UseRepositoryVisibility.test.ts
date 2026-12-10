@@ -2,6 +2,7 @@ import {renderHook, act, waitFor} from '@testing-library/react';
 import React from 'react';
 import {QueryClientProvider} from '@tanstack/react-query';
 import {createTestQueryClient} from 'src/test-utils';
+import {UIProvider} from 'src/contexts/UIContext';
 import {useRepositoryVisibility} from './UseRepositoryVisibility';
 import {setRepositoryVisibility} from 'src/resources/RepositoryResource';
 
@@ -9,13 +10,13 @@ vi.mock('src/resources/RepositoryResource', () => ({
   setRepositoryVisibility: vi.fn(),
 }));
 
-/** QueryClientProvider wrapper for hooks that use React Query. */
+/** React Query and UI (alerts) providers for the hook under test. */
 function wrapper({children}: {children: React.ReactNode}) {
   const [queryClient] = React.useState(() => createTestQueryClient());
   return React.createElement(
     QueryClientProvider,
     {client: queryClient},
-    children,
+    React.createElement(UIProvider, null, children),
   );
 }
 

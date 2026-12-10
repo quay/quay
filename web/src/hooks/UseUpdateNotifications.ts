@@ -6,9 +6,28 @@ import {
   testNotification,
 } from 'src/resources/NotificationResource';
 import {RepoNotification} from 'src/resources/NotificationResource';
+import {AlertVariant, useUI} from 'src/contexts/UIContext';
 
-export function useUpdateNotifications(org: string, repo: string) {
+interface UpdateNotificationsOptions {
+  /**
+   * Raise a toast for each delete and enable outcome. Done in the mutation's
+   * own callbacks (not in the component) so the toast still appears if the
+   * component unmounts, e.g. the user changes page while the request is in
+   * flight. Off by default: bulk actions report their own outcomes.
+   */
+  reportOutcomes?: boolean;
+}
+
+export function useUpdateNotifications(
+  org: string,
+  repo: string,
+  {reportOutcomes = false}: UpdateNotificationsOptions = {},
+) {
   const queryClient = useQueryClient();
+  const {addAlert} = useUI();
+  const report = (variant: AlertVariant, title: string) => {
+    if (reportOutcomes) addAlert({variant, title});
+  };
   const {
     mutate: create,
     error: errorCreatingNotification,
@@ -37,6 +56,10 @@ export function useUpdateNotifications(org: string, repo: string) {
     {
       onSuccess: (_, variables) => {
         queryClient.invalidateQueries(['reponotifications']);
+        report(AlertVariant.Success, 'Notification deleted');
+      },
+      onError: () => {
+        report(AlertVariant.Failure, 'Failed to delete notification');
       },
     },
   );
@@ -69,6 +92,10 @@ export function useUpdateNotifications(org: string, repo: string) {
     {
       onSuccess: (_, variables) => {
         queryClient.invalidateQueries(['reponotifications']);
+        report(AlertVariant.Success, 'Notification enabled');
+      },
+      onError: () => {
+        report(AlertVariant.Failure, 'Failed to enable notification');
       },
     },
   );

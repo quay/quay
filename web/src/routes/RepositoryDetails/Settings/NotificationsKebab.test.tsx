@@ -1,88 +1,136 @@
-import {render, screen} from 'src/test-utils';
+import {useState} from 'react';
+import {act} from '@testing-library/react';
+import {render, screen, userEvent} from 'src/test-utils';
 import Alerts from 'src/routes/Alerts';
 import NotificationsKebab from './NotificationsKebab';
+import {
+  bulkDeleteNotifications,
+  bulkEnableNotifications,
+} from 'src/resources/NotificationResource';
 import type {RepoNotification} from 'src/resources/NotificationResource';
 
-const hook = vi.hoisted(() => ({state: {} as Record<string, unknown>}));
-const resetDeletingNotification = vi.hoisted(() => vi.fn());
-const resetEnablingNotification = vi.hoisted(() => vi.fn());
-
-vi.mock('src/hooks/UseUpdateNotifications', () => ({
-  useUpdateNotifications: () => ({
-    deleteNotifications: vi.fn(),
-    errorDeletingNotification: false,
-    resetDeletingNotification,
-    successDeletingNotification: false,
-    test: vi.fn(),
-    successTestingNotification: false,
-    errorTestingNotification: false,
-    resetTestingNotification: vi.fn(),
-    enableNotifications: vi.fn(),
-    errorEnablingNotification: false,
-    resetEnablingNotification,
-    successEnablingNotification: false,
-    ...hook.state,
-  }),
+vi.mock('src/resources/NotificationResource', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('src/resources/NotificationResource')
+  >()),
+  bulkDeleteNotifications: vi.fn(),
+  bulkEnableNotifications: vi.fn(),
+  testNotification: vi.fn(),
+  createNotification: vi.fn(),
 }));
 
-const notification = {
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return {promise, resolve, reject};
+}
+
+const enabledNotification = {
   uuid: 'notification-1',
   title: 'Build webhook',
   number_of_failures: 0,
 } as unknown as RepoNotification;
 
-function renderKebab(state: Record<string, unknown>) {
-  hook.state = state;
-  render(
+const disabledNotification = {
+  ...enabledNotification,
+  number_of_failures: 3,
+} as unknown as RepoNotification;
+
+// Mimics the notifications table: changing the page unmounts the row.
+function Harness({notification}: {notification: RepoNotification}) {
+  const [onThisPage, setOnThisPage] = useState(true);
+  return (
     <>
-      <NotificationsKebab
-        org="myorg"
-        repo="myrepo"
-        notification={notification}
-      />
+      <button onClick={() => setOnThisPage(false)}>next page</button>
+      {onThisPage && (
+        <NotificationsKebab
+          org="myorg"
+          repo="myrepo"
+          notification={notification}
+        />
+      )}
       <Alerts />
-    </>,
+    </>
   );
 }
 
-describe('NotificationsKebab toasts', () => {
+async function chooseFromMenu(item: string) {
+  await userEvent.click(screen.getByTestId('notification-1-toggle-kebab'));
+  await userEvent.click(await screen.findByRole('menuitem', {name: item}));
+}
+
+describe('NotificationsKebab outcome toasts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    hook.state = {};
   });
 
-  it('confirms a deleted notification and clears the mutation state', () => {
-    renderKebab({successDeletingNotification: true});
+  it('confirms a deleted notification', async () => {
+    vi.mocked(bulkDeleteNotifications).mockResolvedValue(undefined);
+    render(<Harness notification={enabledNotification} />);
+    await chooseFromMenu('Delete Notification');
 
-    expect(screen.getByText('Notification deleted')).toBeVisible();
-    expect(resetDeletingNotification).toHaveBeenCalled();
+    expect(bulkDeleteNotifications).toHaveBeenCalledWith('myorg', 'myrepo', [
+      'notification-1',
+    ]);
+    expect(await screen.findByText('Notification deleted')).toBeVisible();
   });
 
-  it('reports a failed delete as a toast and clears the mutation state', () => {
-    renderKebab({errorDeletingNotification: true});
+  it('reports a failed delete', async () => {
+    vi.mocked(bulkDeleteNotifications).mockRejectedValue(new Error('nope'));
+    render(<Harness notification={enabledNotification} />);
+    await chooseFromMenu('Delete Notification');
 
-    expect(screen.getByText('Failed to delete notification')).toBeVisible();
-    expect(resetDeletingNotification).toHaveBeenCalled();
+    expect(
+      await screen.findByText('Failed to delete notification'),
+    ).toBeVisible();
   });
 
-  it('confirms an enabled notification and clears the mutation state', () => {
-    renderKebab({successEnablingNotification: true});
+  it('confirms an enabled notification', async () => {
+    vi.mocked(bulkEnableNotifications).mockResolvedValue(undefined);
+    render(<Harness notification={disabledNotification} />);
+    await chooseFromMenu('Enable Notification');
 
-    expect(screen.getByText('Notification enabled')).toBeVisible();
-    expect(resetEnablingNotification).toHaveBeenCalled();
+    expect(await screen.findByText('Notification enabled')).toBeVisible();
   });
 
-  it('reports a failed enable as a toast and clears the mutation state', () => {
-    renderKebab({errorEnablingNotification: true});
+  it('reports a failed enable', async () => {
+    vi.mocked(bulkEnableNotifications).mockRejectedValue(new Error('nope'));
+    render(<Harness notification={disabledNotification} />);
+    await chooseFromMenu('Enable Notification');
 
-    expect(screen.getByText('Failed to enable notification')).toBeVisible();
-    expect(resetEnablingNotification).toHaveBeenCalled();
+    expect(
+      await screen.findByText('Failed to enable notification'),
+    ).toBeVisible();
   });
 
-  it('shows no toast when nothing has happened', () => {
-    renderKebab({});
+  it('still confirms a delete after the row unmounts before the request finishes', async () => {
+    const request = deferred();
+    vi.mocked(bulkDeleteNotifications).mockReturnValue(request.promise);
+    render(<Harness notification={enabledNotification} />);
+    await chooseFromMenu('Delete Notification');
 
-    expect(screen.queryByText(/Notification (deleted|enabled)/)).toBeNull();
-    expect(screen.queryByText(/Failed to (delete|enable)/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', {name: 'next page'}));
+    expect(screen.queryByTestId('notification-1-toggle-kebab')).toBeNull();
+    await act(async () => request.resolve());
+
+    expect(await screen.findByText('Notification deleted')).toBeVisible();
+  });
+
+  it('still reports a failed enable after the row unmounts before the request finishes', async () => {
+    const request = deferred();
+    vi.mocked(bulkEnableNotifications).mockReturnValue(request.promise);
+    render(<Harness notification={disabledNotification} />);
+    await chooseFromMenu('Enable Notification');
+
+    await userEvent.click(screen.getByRole('button', {name: 'next page'}));
+    await act(async () => request.reject(new Error('nope')));
+
+    expect(
+      await screen.findByText('Failed to enable notification'),
+    ).toBeVisible();
   });
 });

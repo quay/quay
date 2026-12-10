@@ -2,6 +2,7 @@ import {renderHook, act, waitFor} from '@testing-library/react';
 import React from 'react';
 import {QueryClientProvider} from '@tanstack/react-query';
 import {createTestQueryClient} from 'src/test-utils';
+import {UIProvider, useUI} from 'src/contexts/UIContext';
 import {useUpdateNotifications} from './UseUpdateNotifications';
 import {
   createNotification,
@@ -17,13 +18,13 @@ vi.mock('src/resources/NotificationResource', () => ({
   bulkEnableNotifications: vi.fn(),
 }));
 
-/** QueryClientProvider wrapper for hooks that use React Query. */
+/** React Query and UI (alerts) providers for the hook under test. */
 function wrapper({children}: {children: React.ReactNode}) {
   const [queryClient] = React.useState(() => createTestQueryClient());
   return React.createElement(
     QueryClientProvider,
     {client: queryClient},
-    children,
+    React.createElement(UIProvider, null, children),
   );
 }
 
@@ -119,5 +120,53 @@ describe('useUpdateNotifications', () => {
     await waitFor(() =>
       expect(result.current.errorTestingNotification).toBe(true),
     );
+  });
+
+  describe('outcome alerts', () => {
+    const setup = (options?: {reportOutcomes?: boolean}) =>
+      renderHook(
+        () => ({
+          notifications: useUpdateNotifications('myorg', 'myrepo', options),
+          ui: useUI(),
+        }),
+        {wrapper},
+      );
+
+    it('raises no alerts by default, so bulk actions keep their own reporting', async () => {
+      vi.mocked(bulkDeleteNotifications).mockResolvedValue(undefined);
+      vi.mocked(bulkEnableNotifications).mockResolvedValue(undefined);
+      const {result} = setup();
+
+      act(() => result.current.notifications.deleteNotifications(['a', 'b']));
+      await waitFor(() =>
+        expect(result.current.notifications.successDeletingNotification).toBe(
+          true,
+        ),
+      );
+      act(() => result.current.notifications.enableNotifications(['a', 'b']));
+      await waitFor(() =>
+        expect(result.current.notifications.successEnablingNotification).toBe(
+          true,
+        ),
+      );
+
+      expect(result.current.ui.alerts).toHaveLength(0);
+    });
+
+    it('raises one alert per delete/enable outcome when reportOutcomes is set', async () => {
+      vi.mocked(bulkDeleteNotifications).mockResolvedValue(undefined);
+      vi.mocked(bulkEnableNotifications).mockRejectedValue(new Error('nope'));
+      const {result} = setup({reportOutcomes: true});
+
+      act(() => result.current.notifications.deleteNotifications('a'));
+      await waitFor(() => expect(result.current.ui.alerts).toHaveLength(1));
+      expect(result.current.ui.alerts[0].title).toBe('Notification deleted');
+
+      act(() => result.current.notifications.enableNotifications('a'));
+      await waitFor(() => expect(result.current.ui.alerts).toHaveLength(2));
+      expect(result.current.ui.alerts[1].title).toBe(
+        'Failed to enable notification',
+      );
+    });
   });
 });

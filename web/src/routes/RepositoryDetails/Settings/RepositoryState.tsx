@@ -1,6 +1,5 @@
 import {Spinner, Radio, Alert} from '@patternfly/react-core';
 import {useRepositoryState} from 'src/hooks/UseRepositoryState';
-import {AlertVariant, useUI} from 'src/contexts/UIContext';
 import {
   RepositoryDetails,
   RepositoryState as IRepositoryState,
@@ -11,21 +10,9 @@ import {Form, FormGroup, Button} from '@patternfly/react-core';
 export const RepositoryStateForm = (props: StateProps) => {
   const [selectedState, setSelectedState] = useState(props.repoDetails.state);
   const isOrgMirror = props.repoDetails.state === 'ORG_MIRROR';
-  const {addAlert} = useUI();
   const handleSubmit = (e) => {
     e.preventDefault();
-    setState(selectedState as IRepositoryState, {
-      onSuccess: () =>
-        addAlert({
-          variant: AlertVariant.Success,
-          title: 'Repository state updated',
-        }),
-      onError: () =>
-        addAlert({
-          variant: AlertVariant.Failure,
-          title: 'Failed to update repository state',
-        }),
-    });
+    setState(selectedState as IRepositoryState);
   };
 
   const {setState, loading: loadingSetState} = useRepositoryState(

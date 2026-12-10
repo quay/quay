@@ -18,7 +18,6 @@ import {
 import EllipsisVIcon from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon';
 import {useUpdateNotifications} from 'src/hooks/UseUpdateNotifications';
 import Conditional from 'src/components/empty/Conditional';
-import {AlertVariant, useUI} from 'src/contexts/UIContext';
 import {
   isNotificationDisabled,
   RepoNotification,
@@ -31,21 +30,16 @@ export default function NotificationsKebab({
 }: NotificationsKebabProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
-  const {addAlert} = useUI();
+  // Delete/enable outcomes are reported by the hook (not by effects here) so
+  // the toast survives this row unmounting, e.g. when the page changes.
   const {
     deleteNotifications,
-    errorDeletingNotification,
-    resetDeletingNotification,
-    successDeletingNotification,
     test,
     successTestingNotification,
     errorTestingNotification,
     resetTestingNotification,
     enableNotifications,
-    errorEnablingNotification,
-    resetEnablingNotification,
-    successEnablingNotification,
-  } = useUpdateNotifications(org, repo);
+  } = useUpdateNotifications(org, repo, {reportOutcomes: true});
 
   useEffect(() => {
     if (successTestingNotification) {
@@ -53,40 +47,6 @@ export default function NotificationsKebab({
       resetTestingNotification();
     }
   }, [successTestingNotification]);
-
-  useEffect(() => {
-    if (successDeletingNotification) {
-      addAlert({variant: AlertVariant.Success, title: 'Notification deleted'});
-      resetDeletingNotification();
-    }
-  }, [successDeletingNotification]);
-
-  useEffect(() => {
-    if (errorDeletingNotification) {
-      addAlert({
-        variant: AlertVariant.Failure,
-        title: 'Failed to delete notification',
-      });
-      resetDeletingNotification();
-    }
-  }, [errorDeletingNotification]);
-
-  useEffect(() => {
-    if (successEnablingNotification) {
-      addAlert({variant: AlertVariant.Success, title: 'Notification enabled'});
-      resetEnablingNotification();
-    }
-  }, [successEnablingNotification]);
-
-  useEffect(() => {
-    if (errorEnablingNotification) {
-      addAlert({
-        variant: AlertVariant.Failure,
-        title: 'Failed to enable notification',
-      });
-      resetEnablingNotification();
-    }
-  }, [errorEnablingNotification]);
 
   return (
     <>
