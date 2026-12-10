@@ -107,12 +107,19 @@ test.describe('Account Settings', {tag: ['@user']}, () => {
     test('billing tab shows invoice email settings', async ({
       authenticatedPage,
       authenticatedRequest,
+      quayConfig,
     }) => {
       // This account is shared across runs and the test saves invoice_email as
       // true, so start from receipts disabled using the API the modal uses.
-      // Reuse the browser's own session (with CSRF handling) rather than a
-      // password sign-in, which is unavailable when DIRECT_LOGIN is disabled.
+      // Reuse the browser's own session (with CSRF handling).
       const browserSession = new RawApiClient(authenticatedRequest, API_URL);
+      // PUT /api/v1/user/ requires a fresh login (10 minutes), but this
+      // worker's session was created once, possibly long ago, so sign in again
+      // on the same context. Skip under OIDC: there is no fresh-login
+      // requirement there, and a repeat password sign-in is not available.
+      if (quayConfig?.config?.AUTHENTICATION_TYPE !== 'OIDC') {
+        await browserSession.signIn(username, password);
+      }
       const reset = await browserSession.put('/api/v1/user/', {
         invoice_email: false,
       });
