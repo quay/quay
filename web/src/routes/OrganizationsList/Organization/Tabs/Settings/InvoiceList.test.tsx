@@ -100,6 +100,24 @@ describe('InvoiceList', () => {
     expect(screen.getByLabelText('Invoice list')).toBeVisible();
   });
 
+  it('offers a receipt download only for paid invoices, as the legacy UI does', () => {
+    setup({isUserOrganization: false, signedInUser: 'admin'});
+    vi.mocked(useInvoices).mockReturnValue({
+      invoices: [invoice, {...invoice, id: 'in_unpaid', paid: false}],
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useInvoices>);
+    renderList('myorg');
+
+    expect(
+      screen.getByRole('link', {name: 'Download invoice in_1 as PDF'}),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('link', {name: 'Download invoice in_unpaid as PDF'}),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('Available after payment')).toBeVisible();
+  });
+
   it('waits for the signed-in user before deciding, without a wrong state', () => {
     setup({isUserOrganization: true, signedInUser: null, userLoading: true});
     renderList('admin');

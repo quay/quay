@@ -76,7 +76,7 @@ test('the complete Stripe catalog matches the plan names, prices, and limits in 
   ).toBeVisible();
 });
 
-test('every invoice downloads a PDF and the breadcrumb returns to Plan information', async ({
+test('every paid invoice downloads a PDF, unpaid invoices offer none, and the breadcrumb returns to Plan information', async ({
   page,
 }) => {
   await page.goto('/organization/user1/invoices');
@@ -86,7 +86,12 @@ test('every invoice downloads a PDF and the breadcrumb returns to Plan informati
   await expect(
     page.getByRole('gridcell', {name: '9/12/2026', exact: true}),
   ).toBeVisible();
-  for (const id of ['inv_1', 'inv_2', 'inv_3']) {
+  // Receipts are linked only for paid invoices, as in the legacy UI; inv_3 is unpaid.
+  await expect(
+    page.getByRole('link', {name: 'Download invoice inv_3 as PDF'}),
+  ).toHaveCount(0);
+  await expect(page.getByText('Available after payment')).toHaveCount(1);
+  for (const id of ['inv_1', 'inv_2']) {
     const downloaded = page.waitForEvent('download');
     await page
       .getByRole('link', {name: `Download invoice ${id} as PDF`})
@@ -119,7 +124,11 @@ test('invoice keyword search filters and clears while bulk download includes the
   const invoiceDownloads = page.getByRole('link', {
     name: /Download invoice .* as PDF/,
   });
-  await expect(invoiceDownloads).toHaveCount(3);
+  // Three invoices are listed, but only the two paid ones link a receipt.
+  await expect(page.getByTestId('invoice-results-summary')).toHaveText(
+    '3 invoices',
+  );
+  await expect(invoiceDownloads).toHaveCount(2);
   await search.fill('INV_2');
   await expect(invoiceDownloads).toHaveCount(1);
   await expect(
@@ -128,7 +137,8 @@ test('invoice keyword search filters and clears while bulk download includes the
   await search.fill('Paid');
   await expect(invoiceDownloads).toHaveCount(2);
   await search.fill('unpaid');
-  await expect(invoiceDownloads).toHaveCount(1);
+  await expect(invoiceDownloads).toHaveCount(0);
+  await expect(page.getByText('Available after payment')).toBeVisible();
   await expect(page.getByTestId('invoice-results-summary')).toHaveText(
     '1 of 3 invoices',
   );
@@ -161,7 +171,11 @@ test('invoice keyword search filters and clears while bulk download includes the
   await search.fill('September 2026');
   await expect(invoiceDownloads).toHaveCount(1);
   await search.fill('$125.00 medium');
-  await expect(invoiceDownloads).toHaveCount(3);
+  // All three invoices match, but only the two paid ones link a receipt.
+  await expect(page.getByTestId('invoice-results-summary')).toHaveText(
+    '3 of 3 invoices',
+  );
+  await expect(invoiceDownloads).toHaveCount(2);
   await search.fill('not-found');
   await expect(
     page.getByRole('heading', {name: 'No matching invoices', exact: true}),
@@ -171,7 +185,7 @@ test('invoice keyword search filters and clears while bulk download includes the
     .getByRole('button', {name: 'Clear invoice search', exact: true})
     .click();
   await expect(search).toHaveValue('');
-  await expect(invoiceDownloads).toHaveCount(3);
+  await expect(invoiceDownloads).toHaveCount(2);
   await page.screenshot({
     path: '/private/tmp/quay-invoice-search-and-bulk-download.png',
   });
@@ -295,7 +309,7 @@ test('Plan information summaries link to subscriptions and invoices without inli
   await expect(page).toHaveURL(/organization\/user1\/invoices$/);
   await expect(
     page.getByRole('link', {name: /Download invoice .* as PDF/}),
-  ).toHaveCount(3);
+  ).toHaveCount(2);
 });
 
 test('invoice settings save, cancel, validate, refresh, and stay separate for each namespace', async ({

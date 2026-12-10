@@ -161,28 +161,35 @@ export function InvoiceList({organizationName}: Props) {
                   </Label>
                 </Td>
                 <Td dataLabel="Download">
-                  <Button
-                    component="a"
-                    variant="link"
-                    isInline
-                    icon={<DownloadIcon />}
-                    href={
-                      inv.download_url ??
-                      `${
+                  {/* The legacy UI only links receipts for paid invoices. */}
+                  {inv.paid ? (
+                    <Button
+                      component="a"
+                      variant="link"
+                      isInline
+                      icon={<DownloadIcon />}
+                      href={
+                        inv.download_url ??
+                        `${
+                          process.env.QUAY_HOSTED === 'true'
+                            ? 'https://quay.io'
+                            : ''
+                        }/receipt?id=${encodeURIComponent(inv.id)}`
+                      }
+                      target={
                         process.env.QUAY_HOSTED === 'true'
-                          ? 'https://quay.io'
-                          : ''
-                      }/receipt?id=${encodeURIComponent(inv.id)}`
-                    }
-                    target={
-                      process.env.QUAY_HOSTED === 'true' ? '_blank' : undefined
-                    }
-                    rel="noopener noreferrer"
-                    download={`quay-invoice-${inv.id}.pdf`}
-                    aria-label={`Download invoice ${inv.id} as PDF`}
-                  >
-                    Download PDF
-                  </Button>
+                          ? '_blank'
+                          : undefined
+                      }
+                      rel="noopener noreferrer"
+                      download={`quay-invoice-${inv.id}.pdf`}
+                      aria-label={`Download invoice ${inv.id} as PDF`}
+                    >
+                      Download PDF
+                    </Button>
+                  ) : (
+                    <Content component="small">Available after payment</Content>
+                  )}
                 </Td>
               </Tr>
             ))}
