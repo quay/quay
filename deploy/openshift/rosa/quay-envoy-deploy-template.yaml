@@ -48,8 +48,8 @@ objects:
     strategy:
       type: RollingUpdate
       rollingUpdate:
-        maxUnavailable: 0
-        maxSurge: 1
+        maxUnavailable: 1
+        maxSurge: 0
     selector:
       matchLabels:
         app: quay-envoy
@@ -81,13 +81,17 @@ objects:
               app: quay-envoy
         affinity:
           podAntiAffinity:
+            # At most one Envoy pod per node. With externalTrafficPolicy:
+            # Local the ALB splits traffic evenly per node, so every node must
+            # run the same number of Envoy pods. Each replica needs its own
+            # Envoy node: the autoscaler adds nodes up to the pools' max, and
+            # pods beyond that stay Pending.
+            requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: quay-envoy
+              topologyKey: kubernetes.io/hostname
             preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchLabels:
-                    app: quay-envoy
-                topologyKey: kubernetes.io/hostname
             - weight: 50
               podAffinityTerm:
                 labelSelector:
