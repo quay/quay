@@ -23,8 +23,14 @@ export function SubscriptionList({
 }) {
   const {user} = useCurrentUser();
   const {organization} = useOrganization(organizationName);
-  const {userSubscriptions, orgSubscriptions, loading, error, enabled} =
-    useMarketplaceSubscriptions(organizationName, user?.username);
+  const {
+    userSubscriptions,
+    orgSubscriptions,
+    loading,
+    error,
+    enabled,
+    userSubscriptionsLoading,
+  } = useMarketplaceSubscriptions(organizationName, user?.username);
   const isPersonal = organizationName === user?.username;
   const subscriptions = isPersonal ? userSubscriptions : orgSubscriptions;
   const [modalType, setModalType] = useState<'attach' | 'remove' | null>(null);
@@ -51,7 +57,12 @@ export function SubscriptionList({
           <Button
             variant="primary"
             onClick={() => setModalType('attach')}
-            isDisabled={loading || error || attachable.length === 0}
+            isDisabled={
+              loading ||
+              error ||
+              userSubscriptionsLoading ||
+              attachable.length === 0
+            }
           >
             Attach subscriptions
           </Button>
@@ -109,7 +120,7 @@ export function SubscriptionList({
                 <Td dataLabel="Quantity">{subscription.quantity}</Td>
                 <Td dataLabel="Namespace">
                   {isPersonal
-                    ? subscription.assigned_to_org ?? user?.username
+                    ? (subscription.assigned_to_org ?? user?.username)
                     : organizationName}
                 </Td>
                 <Td dataLabel="Private repositories">

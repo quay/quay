@@ -74,7 +74,43 @@ describe('UseMarketplaceSubscriptions', () => {
       );
       await waitFor(() => expect(result.current.error).toBe(true));
       expect(result.current.loading).toBe(false);
+      expect(result.current.userSubscriptionsError).toBe(false);
     });
+
+    it('keeps organization subscriptions available when the personal lookup fails', async () => {
+      // An org admin without a linked Customer Portal account gets a 404 from
+      // /user/marketplace even though the organization has valid bindings.
+      const orgSubs = [{id: 'sub-org', sku: 'MW01885', quantity: 1}];
+      vi.mocked(fetchMarketplaceSubscriptions).mockImplementation((org) =>
+        org
+          ? Promise.resolve(orgSubs as any)
+          : Promise.reject(new Error('Request failed with status code 404')),
+      );
+      const {result} = renderHook(
+        () => useMarketplaceSubscriptions('myorg', 'testuser'),
+        {wrapper: TestWrapper},
+      );
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      await waitFor(() =>
+        expect(result.current.userSubscriptionsError).toBe(true),
+      );
+      expect(result.current.error).toBe(false);
+      expect(result.current.orgSubscriptions).toEqual(orgSubs);
+      expect(result.current.userSubscriptions).toEqual([]);
+    });
+
+    it('reports the personal lookup state for the personal namespace', async () => {
+      vi.mocked(fetchMarketplaceSubscriptions).mockRejectedValue(
+        new Error('Request failed with status code 404'),
+      );
+      const {result} = renderHook(
+        () => useMarketplaceSubscriptions('testuser', 'testuser'),
+        {wrapper: TestWrapper},
+      );
+      await waitFor(() => expect(result.current.error).toBe(true));
+      expect(result.current.userSubscriptionsError).toBe(true);
+    });
+
     it('fetches user subscriptions', async () => {
       const mockUserSubs = [{id: 'sub1', sku: 'premium'}];
       vi.mocked(fetchMarketplaceSubscriptions).mockResolvedValue(

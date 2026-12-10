@@ -13,8 +13,21 @@ type MarketplaceSubscriptionsResult = {
   userSubscriptions: MarketplaceSubscription[];
   orgSubscriptions: MarketplaceSubscription[];
   enabled: boolean;
+  /**
+   * Loading/error state of the subscriptions that apply to the namespace being
+   * viewed: the organization's bindings for an organization, the signed-in
+   * user's own subscriptions for the personal namespace. A failed personal
+   * lookup does not affect an organization's state.
+   */
   loading: boolean;
   error: boolean;
+  /**
+   * State of the signed-in user's own subscriptions. For an organization these
+   * only feed the "attach" flow, and /user/marketplace 404s when the user has
+   * no linked Customer Portal account.
+   */
+  userSubscriptionsLoading: boolean;
+  userSubscriptionsError: boolean;
 };
 
 export function useMarketplaceSubscriptions(
@@ -48,7 +61,8 @@ export function useMarketplaceSubscriptions(
     },
   );
 
-  const loading = isOrg ? loadingUserSubs || loadingOrgSubs : loadingUserSubs;
+  const loading = isOrg ? loadingOrgSubs : loadingUserSubs;
+  const error = isOrg ? errorFetchingOrgSubs : errorFetchingUserSubs;
 
   return {
     userSubscriptions: Array.isArray(userSubscriptions)
@@ -58,8 +72,10 @@ export function useMarketplaceSubscriptions(
       ? orgSubscriptions
       : EMPTY_SUBSCRIPTIONS,
     enabled,
-    loading: loading,
-    error: errorFetchingUserSubs || (isOrg && errorFetchingOrgSubs),
+    loading,
+    error,
+    userSubscriptionsLoading: loadingUserSubs,
+    userSubscriptionsError: errorFetchingUserSubs,
   };
 }
 
