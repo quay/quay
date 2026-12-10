@@ -41,25 +41,8 @@ import {LoadingPage} from 'src/components/LoadingPage';
 import {useUI} from 'src/contexts/UIContext';
 import {useExternalScripts} from 'src/hooks/UseExternalScripts';
 
-import {InvoiceList} from './OrganizationsList/Organization/Tabs/Settings/InvoiceList';
-import {SubscriptionList} from './OrganizationsList/Organization/Tabs/Settings/SubscriptionList';
-import {ChangePlan} from './OrganizationsList/Organization/Tabs/Settings/ChangePlan';
 import {StripeCheckoutPreview} from './OrganizationsList/Organization/Tabs/Settings/StripeCheckoutPreview';
-
-function InvoiceListRoute() {
-  const {organizationName} = useParams<{organizationName: string}>();
-  return <InvoiceList organizationName={organizationName} />;
-}
-
-function SubscriptionListRoute() {
-  const {organizationName} = useParams<{organizationName: string}>();
-  return <SubscriptionList organizationName={organizationName} />;
-}
-
-function ChangePlanRoute() {
-  const {organizationName} = useParams<{organizationName: string}>();
-  return <ChangePlan organizationName={organizationName} />;
-}
+import {billingRoutes} from './BillingRoutes';
 
 // Lazy load route components for better performance
 const OrganizationsList = lazy(
@@ -184,18 +167,7 @@ const NavigationRoutes = [
     path: NavigationPath.createOrganization,
     Component: <CreateOrganization />,
   },
-  {
-    path: NavigationPath.subscriptionList,
-    Component: <SubscriptionListRoute />,
-  },
-  {
-    path: NavigationPath.invoiceList,
-    Component: <InvoiceListRoute />,
-  },
-  {
-    path: NavigationPath.organizationPlans,
-    Component: <ChangePlanRoute />,
-  },
+  ...billingRoutes,
   {
     path: NavigationPath.teamMember,
     Component: <Organization />,

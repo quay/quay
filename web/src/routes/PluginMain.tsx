@@ -20,6 +20,7 @@ import axiosIns from 'src/libs/axios';
 import {LoadingPage} from 'src/components/LoadingPage';
 import SystemStatusBanner from 'src/components/SystemStatusBanner';
 import {UIProvider} from 'src/contexts/UIContext';
+import {billingRoutes} from './BillingRoutes';
 
 // Lazy load route components for better performance
 const OrganizationsList = lazy(
@@ -37,9 +38,7 @@ const RepositoriesList = lazy(
 );
 const ManageMembersList = lazy(
   () =>
-    import(
-      './OrganizationsList/Organization/Tabs/TeamsAndMembership/TeamsView/ManageMembers/ManageMembersList'
-    ),
+    import('./OrganizationsList/Organization/Tabs/TeamsAndMembership/TeamsView/ManageMembers/ManageMembersList'),
 );
 const OverviewList = lazy(() => import('./OverviewList/OverviewList'));
 
@@ -56,6 +55,7 @@ const NavigationRoutes = [
     path: NavigationPath.organizationsList,
     Component: <OrganizationsList />,
   },
+  ...billingRoutes,
   {
     path: NavigationPath.organizationDetail,
     Component: <Organization />,
