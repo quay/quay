@@ -104,6 +104,25 @@ const privateResponse = {
   privateCount: 0,
 };
 
+// Plan information derives private repository capacity from the plan catalog.
+// The app requests /api/v1/plans/ (trailing slash) and reads `plans` from it.
+const plansCatalogResponse = {
+  plans: [
+    {
+      stripeId: 'free',
+      title: 'Free',
+      price: 0,
+      privateRepos: 0,
+      audience: 'Free for open source',
+      deprecated: false,
+      bus_features: false,
+      free_trial_days: 0,
+      superseded_by: null,
+      plans_page_hidden: false,
+    },
+  ],
+};
+
 async function enableMarketplace(page: Page): Promise<void> {
   await page.route('**/config', async (route) => {
     const response = await route.fetch();
@@ -150,6 +169,8 @@ test.describe('Marketplace Subscriptions', {tag: ['@marketplace']}, () => {
       await authenticatedPage.goto(`/organization/${org.name}?tab=Settings`);
       await authenticatedPage.getByText('Plan information').click();
 
+      // The invoice email field lives in the Invoice settings modal.
+      await authenticatedPage.getByTestId('invoice-settings-button').click();
       await expect(
         authenticatedPage.getByTestId('billing-invoice-email'),
       ).toBeVisible();
@@ -167,18 +188,17 @@ test.describe('Marketplace Subscriptions', {tag: ['@marketplace']}, () => {
     await enableMarketplace(authenticatedPage);
     await mockCommonEndpoints(authenticatedPage);
 
-    await authenticatedPage.goto(`/organization/${username}?tab=Settings`);
-    await authenticatedPage.getByText('Plan information').click();
+    await authenticatedPage.goto(`/organization/${username}/subscriptions`);
 
-    const subscriptionList = authenticatedPage.locator(
-      '#user-subscription-list',
-    );
-    await expect(
-      subscriptionList.getByText('2x MW02701 belonging to user namespace'),
-    ).toBeVisible();
-    await expect(
-      subscriptionList.getByText('1x MW02701 belonging to user namespace'),
-    ).toBeVisible();
+    // One row per subscription, keyed by subscription id.
+    const first = authenticatedPage.getByTestId('subscription-row-12345678');
+    await expect(first).toBeVisible();
+    await expect(first).toContainText('MW02701');
+    await expect(first).toContainText('2');
+    const second = authenticatedPage.getByTestId('subscription-row-11223344');
+    await expect(second).toBeVisible();
+    await expect(second).toContainText('MW02701');
+    await expect(second).toContainText('1');
   });
 
   test('attaches and removes org marketplace subscriptions', async ({
@@ -189,8 +209,8 @@ test.describe('Marketplace Subscriptions', {tag: ['@marketplace']}, () => {
 
     await enableMarketplace(authenticatedPage);
     await mockCommonEndpoints(authenticatedPage);
-    await authenticatedPage.route('**/api/v1/plans', async (route) => {
-      await route.fulfill({json: []});
+    await authenticatedPage.route('**/api/v1/plans/', async (route) => {
+      await route.fulfill({json: plansCatalogResponse});
     });
     await authenticatedPage.route(
       `**/api/v1/organization/${org.name}/plan`,
@@ -218,38 +238,52 @@ test.describe('Marketplace Subscriptions', {tag: ['@marketplace']}, () => {
     await authenticatedPage.goto(`/organization/${org.name}?tab=Settings`);
     await authenticatedPage.getByText('Plan information').click();
 
-    // Attach subscription
-    await authenticatedPage.locator('#attach-subscription-button').click();
-    await authenticatedPage.locator('#subscription-select-toggle').click();
+    // Plan information only summarizes subscriptions; attach and remove live on
+    // the Subscriptions page it links to.
     await authenticatedPage
-      .locator('#subscription-select-list')
-      .getByText('2x MW02701')
+      .getByRole('link', {name: 'View subscriptions'})
       .click();
+    await expect(
+      authenticatedPage.getByTestId('subscription-list'),
+    ).toBeVisible();
+
+    // Attach subscription
+    await authenticatedPage
+      .getByRole('button', {name: 'Attach subscriptions'})
+      .click();
+    await authenticatedPage.getByTestId('subscription-select-toggle').click();
+    await authenticatedPage.getByRole('option', {name: /2x MW02701/}).click();
     const attachResponse = authenticatedPage.waitForResponse(
       (resp) =>
         resp.url().includes(`/organization/${org.name}/marketplace`) &&
         resp.request().method() === 'POST' &&
         !resp.url().includes('batchremove'),
     );
-    await authenticatedPage.locator('#confirm-subscription-select').click();
+    await authenticatedPage.getByRole('button', {name: 'Confirm'}).click();
     const attachResp = await attachResponse;
     expect(attachResp.status()).toBe(200);
+    await expect(
+      authenticatedPage.getByText('Successfully attached subscription'),
+    ).toBeVisible();
+    await expect(authenticatedPage.getByRole('dialog')).toBeHidden();
 
     // Remove subscription
-    await authenticatedPage.locator('#remove-subscription-button').click();
-    await authenticatedPage.locator('#subscription-select-toggle').click();
     await authenticatedPage
-      .locator('#subscription-select-list')
-      .getByText('2x MW02701')
+      .getByRole('button', {name: 'Remove subscriptions'})
       .click();
+    await authenticatedPage.getByTestId('subscription-select-toggle').click();
+    await authenticatedPage.getByRole('option', {name: /2x MW02701/}).click();
     const removeResponse = authenticatedPage.waitForResponse(
       (resp) =>
         resp.url().includes(`/marketplace/batchremove`) &&
         resp.request().method() === 'POST',
     );
-    await authenticatedPage.locator('#confirm-subscription-select').click();
+    await authenticatedPage.getByRole('button', {name: 'Confirm'}).click();
     const removeResp = await removeResponse;
     expect(removeResp.status()).toBe(200);
+    await expect(
+      authenticatedPage.getByText('Successfully removed subscription'),
+    ).toBeVisible();
   });
 
   test('shows unlimited private repos for unlimited subscription SKU', async ({
@@ -260,8 +294,8 @@ test.describe('Marketplace Subscriptions', {tag: ['@marketplace']}, () => {
 
     await enableMarketplace(authenticatedPage);
     await mockCommonEndpoints(authenticatedPage);
-    await authenticatedPage.route('**/api/v1/plans', async (route) => {
-      await route.fulfill({json: []});
+    await authenticatedPage.route('**/api/v1/plans/', async (route) => {
+      await route.fulfill({json: plansCatalogResponse});
     });
     await authenticatedPage.route(
       `**/api/v1/organization/${org.name}/private`,
@@ -287,7 +321,7 @@ test.describe('Marketplace Subscriptions', {tag: ['@marketplace']}, () => {
 
     await expect(
       authenticatedPage
-        .locator('#form-form')
+        .getByTestId('plan-information')
         .getByText('0 of unlimited private repositories used'),
     ).toBeVisible();
   });

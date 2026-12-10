@@ -111,40 +111,39 @@ test.describe('Account Settings', {tag: ['@user']}, () => {
       // Navigate to billing tab
       await authenticatedPage.getByText('Plan information').click();
 
+      // Invoice settings are edited in a modal opened from Plan information
+      await authenticatedPage.getByTestId('invoice-settings-button').click();
+      const invoiceEmailInput = authenticatedPage.getByTestId(
+        'billing-invoice-email',
+      );
+      const saveButton = authenticatedPage.getByTestId('billing-save-button');
+
       // Invoice email input should exist
-      await expect(
-        authenticatedPage.locator('#billing-settings-invoice-email'),
-      ).toBeVisible();
+      await expect(invoiceEmailInput).toBeVisible();
+
+      // The email field is disabled until receipts are turned on
+      await expect(invoiceEmailInput).toBeDisabled();
+      await authenticatedPage.getByTestId('billing-receipts-checkbox').check();
+      await expect(invoiceEmailInput).toBeEnabled();
 
       // Type invalid email
-      await authenticatedPage
-        .locator('#billing-settings-invoice-email')
-        .fill('invalid-email');
+      await invoiceEmailInput.fill('invalid-email');
 
       // Save button should be disabled
-      await expect(
-        authenticatedPage.locator('#save-billing-settings'),
-      ).toBeDisabled();
+      await expect(saveButton).toBeDisabled();
 
       // Clear and type valid email
-      await authenticatedPage
-        .locator('#billing-settings-invoice-email')
-        .fill('invoice@example.com');
-
-      // Toggle receipts checkbox
-      await authenticatedPage.locator('#checkbox').click();
+      await invoiceEmailInput.fill('invoice@example.com');
 
       // Save should be enabled
-      await expect(
-        authenticatedPage.locator('#save-billing-settings'),
-      ).toBeEnabled();
+      await expect(saveButton).toBeEnabled();
 
       // Save settings
-      await authenticatedPage.locator('#save-billing-settings').click();
+      await saveButton.click();
 
       // Verify success
       await expect(
-        authenticatedPage.getByText('Successfully updated settings'),
+        authenticatedPage.getByText('Invoice settings saved'),
       ).toBeVisible();
     });
   });

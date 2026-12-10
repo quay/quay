@@ -253,7 +253,7 @@ test.describe(
           authenticatedPage.locator('#create-org-confirm').click(),
         ]);
 
-        // Wait for modal to close (indicates successful creation)
+        // Wait for the create page to close (indicates successful creation)
         await expect(
           authenticatedPage.locator('#create-org-cancel'),
         ).not.toBeVisible({timeout: 10000});
@@ -264,6 +264,9 @@ test.describe(
             `Successfully created organization ${orgName}`,
           ),
         ).toBeVisible();
+
+        // Creation lands on the new organization's page, not the list
+        await authenticatedPage.goto('/organization');
 
         // Search for created org
         await authenticatedPage.getByPlaceholder(/Search by/).fill(orgName);
@@ -286,7 +289,7 @@ test.describe(
           ),
         ).toBeVisible();
 
-        // Modal should still be open
+        // Create page should still be open
         await expect(
           authenticatedPage.locator('#create-org-cancel'),
         ).toBeVisible();
@@ -307,8 +310,11 @@ test.describe(
         ).toBeEnabled();
         await authenticatedPage.locator('#create-org-cancel').click();
 
-        // PROJQUAY-9843: Create second org for bulk delete test
-        await authenticatedPage.locator('[aria-label="Reset search"]').click();
+        // PROJQUAY-9843: Create second org for bulk delete test.
+        // Cancel returns to a freshly mounted list, so there is no search to reset.
+        await expect(
+          authenticatedPage.locator('#create-organization-button'),
+        ).toBeVisible();
         await authenticatedPage.locator('#create-organization-button').click();
         await authenticatedPage
           .locator('#create-org-name-input')
@@ -333,6 +339,9 @@ test.describe(
             `Successfully created organization ${orgName2}`,
           ),
         ).toBeVisible();
+
+        // Creation lands on the new organization's page, not the list
+        await authenticatedPage.goto('/organization');
 
         // Filter to show both test orgs using the shared test ID
         await authenticatedPage.getByPlaceholder(/Search by/).fill(testId);
