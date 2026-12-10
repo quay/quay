@@ -19,7 +19,8 @@ import axios from 'axios';
 import axiosIns from 'src/libs/axios';
 import {LoadingPage} from 'src/components/LoadingPage';
 import SystemStatusBanner from 'src/components/SystemStatusBanner';
-import {UIProvider} from 'src/contexts/UIContext';
+import {UIProvider, useUI} from 'src/contexts/UIContext';
+import Alerts from './Alerts';
 
 // Lazy load route components for better performance
 const OrganizationsList = lazy(
@@ -34,11 +35,31 @@ const RepositoriesList = lazy(
 );
 const ManageMembersList = lazy(
   () =>
-    import(
-      './OrganizationsList/Organization/Tabs/TeamsAndMembership/TeamsView/ManageMembers/ManageMembersList'
-    ),
+    import('./OrganizationsList/Organization/Tabs/TeamsAndMembership/TeamsView/ManageMembers/ManageMembersList'),
 );
 const OverviewList = lazy(() => import('./OverviewList/OverviewList'));
+
+/**
+ * Renders alerts for the wrapped route in the console plugin.
+ *
+ * Components report outcomes through the shared UI alert state, but unlike
+ * StandaloneMain the plugin shell renders no global <Alerts />, so those alerts
+ * were stored and never shown. A shell-level renderer would show every alert
+ * twice on pages that render their own (general settings, quota, proxy cache,
+ * billing), so render one only for the routes that need it. Stored alerts are
+ * cleared when leaving, because the plugin does not clear them on navigation
+ * and a stale one would otherwise reappear on those other pages.
+ */
+function WithPluginAlerts({children}: {children: React.ReactNode}) {
+  const {clearAllAlerts} = useUI();
+  useEffect(() => clearAllAlerts, [clearAllAlerts]);
+  return (
+    <>
+      <Alerts />
+      {children}
+    </>
+  );
+}
 
 const NavigationRoutes = [
   {
@@ -59,7 +80,11 @@ const NavigationRoutes = [
   },
   {
     path: NavigationPath.repositoryDetail,
-    Component: <RepositoryTagRouter />,
+    Component: (
+      <WithPluginAlerts>
+        <RepositoryTagRouter />
+      </WithPluginAlerts>
+    ),
   },
   {
     path: NavigationPath.teamMember,
