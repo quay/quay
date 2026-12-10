@@ -1,5 +1,6 @@
 import {test, expect, uniqueName, mailpit, getTestUsers} from '../../fixtures';
-import {ApiClient} from '../../utils/api';
+import {ApiClient, RawApiClient} from '../../utils/api';
+import {API_URL} from '../../utils/config';
 
 test.describe('Account Settings', {tag: ['@user']}, () => {
   let username: string;
@@ -105,11 +106,14 @@ test.describe('Account Settings', {tag: ['@user']}, () => {
   test.describe('Billing Information', {tag: ['@feature:BILLING']}, () => {
     test('billing tab shows invoice email settings', async ({
       authenticatedPage,
-      userClient,
+      authenticatedRequest,
     }) => {
       // This account is shared across runs and the test saves invoice_email as
       // true, so start from receipts disabled using the API the modal uses.
-      const reset = await userClient.put('/api/v1/user/', {
+      // Reuse the browser's own session (with CSRF handling) rather than a
+      // password sign-in, which is unavailable when DIRECT_LOGIN is disabled.
+      const browserSession = new RawApiClient(authenticatedRequest, API_URL);
+      const reset = await browserSession.put('/api/v1/user/', {
         invoice_email: false,
       });
       expect(reset.status()).toBe(200);
