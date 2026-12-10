@@ -170,7 +170,9 @@ mock.onGet(privatePath).reply((request) => {
     200,
     {
       privateAllowed: subscription.usedPrivateRepos < plan.privateRepos,
-      privateCount: plan.privateRepos,
+      // Matches the real /private endpoint: privateCount is current usage,
+      // not the plan limit.
+      privateCount: subscription.usedPrivateRepos,
     },
   ];
 });

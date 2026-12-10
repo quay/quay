@@ -96,6 +96,34 @@ describe('useUpgradePlan quota calculation', () => {
     expect(result.current.planRequired).toBeNull();
   });
 
+  it('exposes the catalog loading and error state', async () => {
+    vi.mocked(fetchPlans).mockReturnValue(new Promise<Plan[]>(() => undefined));
+    const pending = renderHook(() => useUpgradePlan('testorg', true), {
+      wrapper: TestWrapper,
+    });
+    expect(pending.result.current.plansLoading).toBe(true);
+    expect(pending.result.current.plansError).toBeNull();
+
+    vi.mocked(fetchPlans).mockRejectedValue(new Error('plans unavailable'));
+    const failed = renderHook(() => useUpgradePlan('otherorg', true), {
+      wrapper: TestWrapper,
+    });
+    await waitFor(() => {
+      expect(failed.result.current.plansError).toBeTruthy();
+    });
+    expect(failed.result.current.plansLoading).toBe(false);
+
+    vi.mocked(fetchPlans).mockResolvedValue([freePlan, smallPlan]);
+    const loaded = renderHook(() => useUpgradePlan('thirdorg', true), {
+      wrapper: TestWrapper,
+    });
+    await waitFor(() => {
+      expect(loaded.result.current.plansLoading).toBe(false);
+    });
+    expect(loaded.result.current.plans).toHaveLength(2);
+    expect(loaded.result.current.plansError).toBeNull();
+  });
+
   it('finds the plan that fits once the catalog loads', async () => {
     vi.mocked(fetchPlans).mockResolvedValue([freePlan, smallPlan]);
     const {result} = renderHook(() => useUpgradePlan('testorg', true), {

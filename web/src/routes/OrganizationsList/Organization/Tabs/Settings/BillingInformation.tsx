@@ -93,7 +93,8 @@ export const BillingInformation = ({
     currentPlanIsFetchedAfterMount,
     currentPlanError,
     plans,
-    privateCount,
+    plansLoading,
+    plansError,
   } = useUpgradePlan(organizationName, !isUserOrganization);
   const {
     card,
@@ -126,12 +127,19 @@ export const BillingInformation = ({
             subscription.quantity * (subscription.metadata?.privateRepos ?? 0),
           0,
         );
-  const totalPrivate = Math.min(
-    (privateCount ?? 0) + portalAllowance,
-    MAX_SAFE,
-  );
   const planDetail =
     plans?.find((plan) => plan.stripeId === currentPlan?.plan) ?? null;
+  // Capacity is the plan's private repository limit plus any Marketplace
+  // entitlement. It is unknown (not zero, and not current usage) until the
+  // plan catalog has loaded and contains the current plan.
+  const planLimitKnown = !plansLoading && !plansError && planDetail !== null;
+  const totalPrivate = planLimitKnown
+    ? Math.min(planDetail.privateRepos + portalAllowance, MAX_SAFE)
+    : undefined;
+  const usageUnavailable =
+    !!currentPlanError ||
+    !!plansError ||
+    (!currentPlanIsLoading && !plansLoading && planDetail === null);
   const planConfirmed =
     currentPlanIsFetchedAfterMount &&
     !currentPlanError &&
@@ -160,8 +168,8 @@ export const BillingInformation = ({
             planConfirmed
               ? 'Your subscription has been updated.'
               : checkingCheckout
-              ? 'Checking your subscription with Quay…'
-              : 'Your subscription has not been confirmed yet.'
+                ? 'Checking your subscription with Quay…'
+                : 'Your subscription has not been confirmed yet.'
           }
         >
           {!planConfirmed &&
@@ -197,8 +205,8 @@ export const BillingInformation = ({
         privateCount={currentPlan?.usedPrivateRepos ?? 0}
         totalPrivate={totalPrivate}
         publicCount={publicCount}
-        isLoading={currentPlanIsLoading}
-        isError={!!currentPlanError}
+        isLoading={currentPlanIsLoading || (plansLoading && !plansError)}
+        isError={usageUnavailable}
       />
       <Title headingLevel="h3">Payment Method</Title>
       {stripeSetup.isError && (

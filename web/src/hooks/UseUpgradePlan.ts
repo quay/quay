@@ -141,6 +141,9 @@ export function useUpgradePlan(namespace: string, isOrg: boolean) {
     currentPlanIsLoading: currentPlanIsLoading || currentPlanIsPlaceholderData,
     currentPlanIsFetchedAfterMount,
     plans: plans ?? [],
+    // The catalog is only trustworthy once real data has replaced the [] placeholder.
+    plansLoading: loadingPlans || plansArePlaceholder,
+    plansError: errorFetchingPlans,
     privateAllowed: privateAllowed?.privateAllowed || 0,
     privateCount: privateAllowed?.privateCount || 0,
     upgrade: upgrade,

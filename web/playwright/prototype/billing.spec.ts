@@ -255,6 +255,11 @@ test('Plan information summaries link to subscriptions and invoices without inli
     '2 subscriptions',
   );
   await expect(page.getByTestId('invoice-summary')).toHaveText('3 invoices');
+  // Capacity = Medium plan limit (50) + Marketplace entitlement (5); the 12
+  // used come from the subscription, not from the /private count.
+  await expect(
+    page.getByText('12 of 55 private repositories used'),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', {name: 'Select saved card'}),
   ).toHaveCount(0);
