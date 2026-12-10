@@ -13,6 +13,7 @@ import {
 } from '@patternfly/react-core';
 import {DownloadIcon} from '@patternfly/react-icons';
 import {Table, Tbody, Td, Th, Thead, Tr} from '@patternfly/react-table';
+import {useCurrentUser} from 'src/hooks/UseCurrentUser';
 import {useInvoices} from 'src/hooks/UseInvoices';
 import {useOrganization} from 'src/hooks/UseOrganization';
 import {filterInvoices, formatInvoiceDate} from 'src/libs/billing';
@@ -22,10 +23,22 @@ type Props = {organizationName: string};
 
 export function InvoiceList({organizationName}: Props) {
   const {isUserOrganization} = useOrganization(organizationName);
-  const {invoices, isLoading, isError} = useInvoices(
+  const {user, loading: userLoading} = useCurrentUser();
+  // /api/v1/user/invoices always returns the signed-in user's invoices, so a
+  // personal namespace may only be queried when it is the signed-in user's own.
+  const awaitingUser = isUserOrganization && (userLoading || !user);
+  const isOtherUsersAccount =
+    isUserOrganization && !awaitingUser && user.username !== organizationName;
+  const {
+    invoices,
+    isLoading: invoicesLoading,
+    isError,
+  } = useInvoices(
     organizationName,
     !isUserOrganization,
+    !isUserOrganization || (!awaitingUser && !isOtherUsersAccount),
   );
+  const isLoading = invoicesLoading || awaitingUser;
   const [search, setSearch] = useState('');
   const visibleInvoices = useMemo(
     () => filterInvoices(invoices, search),
@@ -34,6 +47,23 @@ export function InvoiceList({organizationName}: Props) {
   // The preview archive contains the same PDFs supplied by the mock invoice list.
   const archiveUrl =
     process.env.MOCK_API === 'true' ? '/invoices/quay-invoices.zip' : undefined;
+
+  if (isOtherUsersAccount) {
+    return (
+      <>
+        <BillingBreadcrumb
+          organizationName={organizationName}
+          currentPage="Invoices"
+        />
+        <Title headingLevel="h1" className="pf-v6-u-mb-sm">
+          Invoices
+        </Title>
+        <Content>
+          Billing information is only available for your own account.
+        </Content>
+      </>
+    );
+  }
 
   return (
     <>
