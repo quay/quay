@@ -48,11 +48,22 @@ export function isPlanChangeConfirmed(
   );
 }
 
+// Return URLs are absolute, so they must include any route prefix the app is
+// mounted under (see getRoutePrefix); otherwise Stripe would send the browser
+// outside the mounted application. A bare "/" counts as no prefix.
+function withBasePath(path: string, basePath: string): string {
+  return basePath.replace(/\/+$/, '') + path;
+}
+
 export function getCardSetupReturnUrls(
   namespace: string,
   origin: string,
+  basePath = '',
 ): {success_url: string; cancel_url: string} {
-  const url = new URL(getPlanInformationPath(namespace), origin);
+  const url = new URL(
+    withBasePath(getPlanInformationPath(namespace), basePath),
+    origin,
+  );
   url.searchParams.set('paymentMethod', 'returned');
   const success_url = url.toString();
   url.searchParams.set('paymentMethod', 'canceled');
@@ -63,8 +74,12 @@ export function getPlanCheckoutReturnUrls(
   namespace: string,
   origin: string,
   plan: string,
+  basePath = '',
 ): {success_url: string; cancel_url: string} {
-  const url = new URL(getPlanInformationPath(namespace), origin);
+  const url = new URL(
+    withBasePath(getPlanInformationPath(namespace), basePath),
+    origin,
+  );
   url.searchParams.set('planCheckout', 'returned');
   url.searchParams.set('checkoutPlan', plan);
   const success_url = url.toString();
@@ -165,8 +180,8 @@ export function filterInvoices(
       term === 'paid'
         ? invoice.paid
         : term === 'unpaid'
-        ? !invoice.paid
-        : keywords.includes(term),
+          ? !invoice.paid
+          : keywords.includes(term),
     );
   });
 }
@@ -252,8 +267,8 @@ export function summarizeSampleCard(
       type: isAmex
         ? 'American Express'
         : /^[25]/.test(number)
-        ? 'Mastercard'
-        : 'Visa',
+          ? 'Mastercard'
+          : 'Visa',
       last4: number.slice(-4),
       exp_month: month,
       exp_year: year,

@@ -6,6 +6,7 @@ import {
   fetchSubscription,
 } from 'src/resources/BillingResource';
 import {getPlanCheckoutReturnUrls} from 'src/libs/billing';
+import {getRoutePrefix} from 'src/libs/routePrefix';
 
 export function useCreateOrganization(billingEnabled: boolean) {
   const queryClient = useQueryClient();
@@ -29,7 +30,12 @@ export function useCreateOrganization(billingEnabled: boolean) {
       if (subscription.hasSubscription) return null;
       return createSubscriptionCheckoutSession(
         plan,
-        getPlanCheckoutReturnUrls(name, window.location.origin, plan),
+        getPlanCheckoutReturnUrls(
+          name,
+          window.location.origin,
+          plan,
+          getRoutePrefix(window.location.pathname),
+        ),
         name,
       );
     },

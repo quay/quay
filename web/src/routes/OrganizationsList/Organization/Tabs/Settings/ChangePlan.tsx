@@ -38,6 +38,7 @@ import {
   getPlanChangeAction,
   getBillingErrorMessage,
 } from 'src/libs/billing';
+import {getRoutePrefix} from 'src/libs/routePrefix';
 import {BillingBreadcrumb} from './BillingBreadcrumb';
 import {CurrentPlanSection} from './CurrentPlanSection';
 
@@ -74,6 +75,7 @@ export function ChangePlan({organizationName}: Props) {
           organizationName,
           window.location.origin,
           plan.stripeId,
+          getRoutePrefix(window.location.pathname),
         ),
         isUserOrganization ? null : organizationName,
       );

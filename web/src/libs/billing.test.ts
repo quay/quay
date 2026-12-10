@@ -241,6 +241,65 @@ describe('billing helpers', () => {
         'http://localhost:9010/organization/projectquay?tab=Settings&settingsTab=billinginformation&paymentMethod=canceled',
     });
   });
+  it('keeps the console route prefix in card setup return URLs', () => {
+    expect(
+      getCardSetupReturnUrls(
+        'projectquay',
+        'https://console.example.com',
+        '/settings/quay',
+      ),
+    ).toEqual({
+      success_url:
+        'https://console.example.com/settings/quay/organization/projectquay?tab=Settings&settingsTab=billinginformation&paymentMethod=returned',
+      cancel_url:
+        'https://console.example.com/settings/quay/organization/projectquay?tab=Settings&settingsTab=billinginformation&paymentMethod=canceled',
+    });
+  });
+
+  it('keeps the console route prefix in plan checkout return URLs', () => {
+    const urls = getPlanCheckoutReturnUrls(
+      'my-org',
+      'https://console.example.com',
+      'bus-micro-2018',
+      '/settings/quay',
+    );
+    expect(new URL(urls.success_url).pathname).toBe(
+      '/settings/quay/organization/my-org',
+    );
+    expect(new URL(urls.cancel_url).pathname).toBe(
+      '/settings/quay/organization/my-org',
+    );
+    expect(new URL(urls.success_url).searchParams.get('planCheckout')).toBe(
+      'returned',
+    );
+  });
+
+  it('leaves root deployments and a bare "/" prefix unchanged', () => {
+    const rootless = getPlanCheckoutReturnUrls(
+      'my-org',
+      'https://quay.example.com',
+      'free',
+    );
+    for (const basePath of ['', '/']) {
+      expect(
+        getPlanCheckoutReturnUrls(
+          'my-org',
+          'https://quay.example.com',
+          'free',
+          basePath,
+        ),
+      ).toEqual(rootless);
+      expect(
+        getCardSetupReturnUrls('my-org', 'https://quay.example.com', basePath)
+          .success_url,
+      ).toBe(
+        getCardSetupReturnUrls('my-org', 'https://quay.example.com')
+          .success_url,
+      );
+    }
+    expect(new URL(rootless.success_url).pathname).toBe('/organization/my-org');
+  });
+
   it('keeps the invoice date consistent with its PDF regardless of the browser time zone', () => {
     expect(
       formatInvoiceDate(Date.parse('2026-09-12T00:00:00Z') / 1000, 'en-US'),
