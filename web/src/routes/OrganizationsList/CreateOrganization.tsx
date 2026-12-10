@@ -21,7 +21,7 @@ import {Table, Tbody, Td, Th, Thead, Tr} from '@patternfly/react-table';
 import ExclamationCircleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon';
 import {useCreateOrganization} from 'src/hooks/UseCreateOrganization';
 import {useCurrentUser} from 'src/hooks/UseCurrentUser';
-import {useQuayConfig} from 'src/hooks/UseQuayConfig';
+import {useQuayConfigWithLoading} from 'src/hooks/UseQuayConfig';
 import {isValidEmail} from 'src/libs/utils';
 import {
   formatPlanPrice,
@@ -38,7 +38,15 @@ const CreateOrganization: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const {user} = useCurrentUser();
-  const config = useQuayConfig();
+  const {
+    config,
+    isLoading: configLoading,
+    error: configError,
+    refetch: refetchConfig,
+  } = useQuayConfigWithLoading();
+  // Until /config resolves, `billingEnabled` is false only because it is
+  // unknown. Submitting then would create the organization without a plan.
+  const configReady = !configLoading && !configError && !!config;
   const billingEnabled = config?.features?.BILLING === true;
   const {plans, creation, checkout} = useCreateOrganization(
     billingEnabled && !!user && !user.anonymous,
@@ -62,22 +70,25 @@ const CreateOrganization: React.FC = () => {
     validName && (organizationName.length > 30 || organizationName.length < 4)
       ? 'Namespaces less than 4 or more than 30 characters are only compatible with Docker 1.6+'
       : validName &&
-        (organizationName.includes('.') || organizationName.includes('-'))
-      ? 'Namespaces with dashes or dots are only compatible with Docker 1.9+'
-      : null;
+          (organizationName.includes('.') || organizationName.includes('-'))
+        ? 'Namespaces with dashes or dots are only compatible with Docker 1.9+'
+        : null;
   const nameVariant =
     organizationName && !validName
       ? 'error'
       : nameWarning
-      ? 'warning'
-      : 'default';
+        ? 'warning'
+        : 'default';
   const canSubmit =
+    configReady &&
     validName &&
     validEmail &&
     (!billingEnabled || (!!plan && !plans.isError && !plans.isFetching));
 
   const submit = async () => {
     if (submitting.current || !canSubmit) return;
+    // Decide once from the config this submission was validated against.
+    const billing = billingEnabled;
     submitting.current = true;
     setBusy(true);
     setError(null);
@@ -90,7 +101,7 @@ const CreateOrganization: React.FC = () => {
             email: contactEmail || undefined,
           })
         ).name;
-      if (!billingEnabled || plan.price === 0) {
+      if (!billing || plan.price === 0) {
         navigate(`/organization/${encodeURIComponent(name)}`, {
           state: {createdOrganization: name},
         });
@@ -133,6 +144,17 @@ const CreateOrganization: React.FC = () => {
       <Content>
         Create a shared namespace for your repositories, teams, and permissions.
       </Content>
+      {configError && (
+        <Alert
+          isInline
+          variant="danger"
+          title="Unable to load Quay configuration"
+        >
+          <Button variant="link" isInline onClick={() => void refetchConfig()}>
+            Retry loading configuration
+          </Button>
+        </Alert>
+      )}
       {error != null && (
         <Alert
           isInline
@@ -299,8 +321,8 @@ const CreateOrganization: React.FC = () => {
             {createdName
               ? 'Retry checkout'
               : plan && plan.price > 0
-              ? 'Create and continue to checkout'
-              : 'Create organization'}
+                ? 'Create and continue to checkout'
+                : 'Create organization'}
           </Button>{' '}
           <Button
             id="create-org-cancel"
