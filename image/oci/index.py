@@ -319,6 +319,19 @@ class OCIIndex(ManifestListInterface):
 
         Raises a ManifestException on failure.
         """
+        descriptors = {}
+        for index, manifest in enumerate(self._parsed.get(INDEX_MANIFESTS_KEY) or []):
+            descriptors[f"manifests[{index}]"] = manifest
+
+        if self._parsed.get(INDEX_SUBJECT_KEY) is not None:
+            descriptors["subject"] = self._parsed[INDEX_SUBJECT_KEY]
+
+        for location, descriptor in descriptors.items():
+            invalid_keys = non_string_value_keys(descriptor.get(INDEX_ANNOTATIONS_KEY))
+            if invalid_keys:
+                msg = f"{location} annotation values must be strings: {', '.join(invalid_keys)}"
+                raise MalformedIndex(msg)
+
         invalid_keys = non_string_value_keys(self.annotations)
         if invalid_keys:
             msg = f"annotation values must be strings: {', '.join(invalid_keys)}"

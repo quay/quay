@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 
 import pytest
 
@@ -642,3 +643,41 @@ def test_get_layers_still_raises_when_config_blob_is_missing():
     # a missing blob is a storage problem and not a legacy invalid config: we must raise
     with pytest.raises(MalformedOCIManifest):
         list(manifest.get_layers(ContentRetrieverForTesting()))
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [("config", "config"), ("layers", "layers[0]"), ("subject", "subject")],
+)
+def test_validate_rejects_non_string_descriptor_annotations(location, expected):
+    """
+    Verifies that validation rejects non-string descriptors and annotations on manifests.
+    """
+    manifest_dict = {
+        "schemaVersion": 2,
+        "mediaType": OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+        "config": {
+            "mediaType": "application/vnd.example.config.v1+json",
+            "digest": CONFIG_DIGEST,
+            "size": CONFIG_SIZE,
+        },
+        "layers": [
+            {
+                "mediaType": "application/vnd.oci.image.layer.v1.tar",
+                "digest": LAYER_DIGEST,
+                "size": 10,
+            },
+        ],
+        "subject": {
+            "mediaType": OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+            "digest": "sha256:" + "e" * 64,
+            "size": 100,
+        },
+    }
+    descriptor = manifest_dict["layers"][0] if location == "layers" else manifest_dict[location]
+    descriptor["annotations"] = {"x": 123}
+
+    # verify manifest
+    manifest = OCIManifest(Bytes.for_string_or_unicode(json.dumps(manifest_dict)))
+    with pytest.raises(MalformedOCIManifest, match=rf"{re.escape(expected)} annotation values"):
+        manifest.validate(_RetrieverThatMustNotBeCalled())
