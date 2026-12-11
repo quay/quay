@@ -13,18 +13,24 @@ import {useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import Conditional from 'src/components/empty/Conditional';
 import {useDeleteRepositories} from 'src/hooks/UseDeleteRepositories';
+import {AlertVariant, useUI} from 'src/contexts/UIContext';
 
 export default function DeleteRepository({org, repo}: DeleteRepositoryProps) {
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [repoNameInput, setRepoNameInput] = useState<string>('');
   const [isError, setIsError] = useState<boolean>(false);
   const navigate = useNavigate();
+  const {addAlert} = useUI();
   const {deleteRepositories} = useDeleteRepositories({
     onSuccess: () => {
       navigate('/repository');
     },
     onError: () => {
       setIsError(true);
+      addAlert({
+        variant: AlertVariant.Failure,
+        title: 'Failed to delete repository',
+      });
     },
   });
 
