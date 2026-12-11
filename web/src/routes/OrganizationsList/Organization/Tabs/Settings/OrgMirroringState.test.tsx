@@ -1,12 +1,10 @@
 import {render, screen} from 'src/test-utils';
 import {OrgMirroringState} from './OrgMirroringState';
 
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
 
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
 }));
 
 vi.mock('src/hooks/UseOrgMirrorExists', () => ({
@@ -42,7 +40,7 @@ vi.mock('react-router-dom', async () => {
 describe('OrgMirroringState', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+    mockUseNamespaceReadOnly.mockReturnValue(false);
   });
 
   it('renders the submit button', () => {
@@ -51,7 +49,7 @@ describe('OrgMirroringState', () => {
   });
 
   it('disables submit button for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     render(<OrgMirroringState organizationName="myorg" />);
     expect(screen.getByText('Submit').closest('button')).toBeDisabled();
   });

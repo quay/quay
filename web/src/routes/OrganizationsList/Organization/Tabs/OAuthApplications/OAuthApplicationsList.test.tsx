@@ -1,12 +1,10 @@
 import {render, screen} from 'src/test-utils';
 import OAuthApplicationsList from './OAuthApplicationsList';
 
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
 
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
 }));
 
 vi.mock('src/hooks/UseOAuthApplications', () => ({
@@ -38,7 +36,7 @@ vi.mock('./ManageOAuthApplicationModal', () => ({
 describe('OAuthApplicationsList', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+    mockUseNamespaceReadOnly.mockReturnValue(false);
   });
 
   it('shows create button in empty state for non-readonly user', () => {
@@ -49,7 +47,7 @@ describe('OAuthApplicationsList', () => {
   });
 
   it('hides create button in empty state for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     render(<OAuthApplicationsList orgName="myorg" />);
     expect(
       screen.queryByTestId('create-oauth-application-button'),

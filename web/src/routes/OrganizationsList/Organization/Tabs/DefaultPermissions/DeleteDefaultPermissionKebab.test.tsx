@@ -2,12 +2,10 @@ import {render, screen} from 'src/test-utils';
 import DeleteDefaultPermissionKebab from './DeleteDefaultPermissionKebab';
 import type {IDefaultPermission} from 'src/hooks/UseDefaultPermissions';
 
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
 
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
 }));
 
 vi.mock('src/hooks/UseDefaultPermissions', () => ({
@@ -28,7 +26,7 @@ const defaultPermission = {
 describe('DeleteDefaultPermissionKebab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+    mockUseNamespaceReadOnly.mockReturnValue(false);
   });
 
   it('renders kebab for non-readonly user', () => {
@@ -44,7 +42,7 @@ describe('DeleteDefaultPermissionKebab', () => {
   });
 
   it('returns null for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     const {container} = render(
       <DeleteDefaultPermissionKebab
         orgName="myorg"

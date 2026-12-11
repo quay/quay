@@ -32,12 +32,12 @@ import {useQuayConfig} from 'src/hooks/UseQuayConfig';
 import {Entity} from 'src/resources/UserResource';
 import {OrganizationDrawerContentType} from 'src/routes/OrganizationsList/Organization/Organization';
 import {RepoPermissionDropdownItems} from 'src/routes/RepositoriesList/RobotAccountsList';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export default function AddNewTeamMemberDrawer(
   props: AddNewTeamMemberDrawerProps,
 ) {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
   const [selectedEntity, setSelectedEntity] = useState<Entity>(null);
   const [isCreateRobotModalOpen, setIsCreateRobotModalOpen] = useState(false);
   const [error, setError] = useState<string>('');
@@ -81,7 +81,7 @@ export default function AddNewTeamMemberDrawer(
           ))
         )}
       </SelectGroup>
-      {!robotsDisallowed && !isReadOnlySuperUser && (
+      {!robotsDisallowed && !isReadOnly && (
         <>
           <Divider component="li" key={7} />
           <SelectOption
@@ -217,7 +217,7 @@ export default function AddNewTeamMemberDrawer(
               <Button
                 data-testid="add-new-member-submit-btn"
                 isDisabled={
-                  isReadOnlySuperUser ||
+                  isReadOnly ||
                   selectedEntity === null ||
                   Object.keys(selectedEntity).length === 0
                 }

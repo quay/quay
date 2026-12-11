@@ -11,12 +11,12 @@ import {AlertVariant, useUI} from 'src/contexts/UIContext';
 import {useDeleteOAuthApplication} from 'src/hooks/UseOAuthApplications';
 import type {IOAuthApplication} from 'src/resources/OAuthApplicationTypes';
 import DeleteModalForRowTemplate from 'src/components/modals/DeleteModalForRowTemplate';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 const OAuthApplicationActionsKebab: React.FC<OAuthApplicationDropdownProps> = (
   props,
 ): React.ReactElement => {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
   const [isOpen, setIsOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const {addAlert} = useUI();
@@ -87,7 +87,7 @@ const OAuthApplicationActionsKebab: React.FC<OAuthApplicationDropdownProps> = (
           >
             Edit
           </DropdownItem>
-          {!isReadOnlySuperUser && (
+          {!isReadOnly && (
             <DropdownItem
               onClick={handleDeleteClick}
               data-testid={`${props.oauthApplication.name}-del-option`}

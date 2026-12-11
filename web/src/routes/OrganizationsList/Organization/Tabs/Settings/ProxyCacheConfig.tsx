@@ -25,7 +25,7 @@ import {useOrgMirrorExists} from 'src/hooks/UseOrgMirrorExists';
 import {useNamespaceImmutabilityPolicies} from 'src/hooks/UseNamespaceImmutabilityPolicies';
 import {useQuayConfigWithLoading} from 'src/hooks/UseQuayConfig';
 import Alerts from 'src/routes/Alerts';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 type ProxyCacheConfigProps = {
   organizationName: string;
@@ -35,7 +35,7 @@ type ProxyCacheConfigProps = {
 const tagExpirationInSecsForProxyCache = 86400;
 
 export const ProxyCacheConfig = (props: ProxyCacheConfigProps) => {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(props.organizationName);
   const defaultProxyCacheConfig = {
     upstream_registry: '',
     expiration_s: tagExpirationInSecsForProxyCache,
@@ -357,7 +357,7 @@ export const ProxyCacheConfig = (props: ProxyCacheConfigProps) => {
               proxyCacheConfigValidation();
             }}
             isDisabled={
-              isReadOnlySuperUser ||
+              isReadOnly ||
               isQuayConfigLoading ||
               !proxyCacheConfig?.upstream_registry ||
               !!fetchedProxyCacheConfig?.upstream_registry ||
@@ -374,7 +374,7 @@ export const ProxyCacheConfig = (props: ProxyCacheConfigProps) => {
 
           <Button
             isDisabled={
-              isReadOnlySuperUser || !fetchedProxyCacheConfig?.upstream_registry
+              isReadOnly || !fetchedProxyCacheConfig?.upstream_registry
             }
             id="delete-proxy-cache"
             data-testid="delete-proxy-cache-btn"

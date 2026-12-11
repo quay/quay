@@ -12,12 +12,12 @@ import {SearchInput} from 'src/components/toolbar/SearchInput';
 import {SearchState} from 'src/components/toolbar/SearchTypes';
 import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import {IMembers} from 'src/resources/MembersResource';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export default function CollaboratorsViewToolbar(
   props: CollaboratorsViewToolbarProps,
 ) {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
 
   const handleSearchChange = (searchState) => {
     props.setSearch(searchState);
@@ -48,7 +48,7 @@ export default function CollaboratorsViewToolbar(
             />
           </FlexItem>
         </Flex>
-        {!isReadOnlySuperUser && (
+        {!isReadOnly && (
           <ToolbarItem>
             <Button
               onClick={() => props.handleModalToggle()}
@@ -71,6 +71,7 @@ export default function CollaboratorsViewToolbar(
 }
 
 interface CollaboratorsViewToolbarProps {
+  orgName: string;
   selectedMembers: IMembers[];
   deSelectAll: () => void;
   allItems: IMembers[];

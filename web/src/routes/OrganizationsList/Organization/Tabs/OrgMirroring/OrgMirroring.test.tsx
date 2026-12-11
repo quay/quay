@@ -1,9 +1,7 @@
 import {render, screen, userEvent} from 'src/test-utils';
 import {OrgMirroring} from './OrgMirroring';
 
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
 
 const mockHandleSyncNow = vi.hoisted(() =>
   vi.fn().mockResolvedValue(undefined),
@@ -32,8 +30,8 @@ const mockConfig = vi.hoisted(() => ({
   repo_sync_status_counts: {SYNCING: 0, SYNC_NOW: 0, SUCCESS: 5},
 }));
 
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
 }));
 
 vi.mock('src/hooks/UseOrgMirroringConfig', () => ({
@@ -166,7 +164,7 @@ vi.mock('react-router-dom', async () => {
 describe('OrgMirroring', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+    mockUseNamespaceReadOnly.mockReturnValue(false);
     mockHandleSyncNow.mockResolvedValue(undefined);
     mockHandleToggleEnabled.mockResolvedValue(undefined);
     mockHandleCancelSync.mockResolvedValue(undefined);
@@ -190,7 +188,7 @@ describe('OrgMirroring', () => {
   });
 
   it('passes undefined callbacks when readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     render(<OrgMirroring orgName="myorg" />);
     expect(screen.getByTestId('stub-sync-now')).toBeDisabled();
     expect(screen.getByTestId('stub-toggle')).toBeDisabled();
@@ -199,7 +197,7 @@ describe('OrgMirroring', () => {
   });
 
   it('disables submit and delete buttons for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     render(<OrgMirroring orgName="myorg" />);
     expect(screen.getByTestId('submit-button')).toBeDisabled();
     expect(screen.getByTestId('delete-mirror-button')).toBeDisabled();

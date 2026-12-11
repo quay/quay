@@ -37,14 +37,14 @@ import {useQueryClient} from '@tanstack/react-query';
 import {deleteOrgMirrorConfig} from 'src/resources/OrgMirrorResource';
 import {CreateRobotModalWrapper} from './CreateRobotModalWrapper';
 import {useSearchParams} from 'react-router-dom';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 interface OrgMirroringProps {
   orgName: string;
 }
 
 export const OrgMirroring: React.FC<OrgMirroringProps> = ({orgName}) => {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(orgName);
   const {addAlert} = useUI();
   const queryClient = useQueryClient();
   const [isDeleteModalOpen, setIsDeleteModalOpen] = React.useState(false);
@@ -70,6 +70,7 @@ export const OrgMirroring: React.FC<OrgMirroringProps> = ({orgName}) => {
 
   // Form submission handler - composes both hooks without circular dependency
   const onSubmit = async (data: OrgMirroringFormData) => {
+    if (isReadOnly) return;
     if (
       data.externalRegistryType === 'quay' &&
       data.password &&
@@ -101,7 +102,7 @@ export const OrgMirroring: React.FC<OrgMirroringProps> = ({orgName}) => {
   // Create dropdown options for robot selector
   const robotOptions = [
     <React.Fragment key="dropdown-options">
-      {!robotsDisallowed && !isReadOnlySuperUser && (
+      {!robotsDisallowed && !isReadOnly && (
         <>
           <SelectOption
             key="create-robot"
@@ -203,7 +204,7 @@ export const OrgMirroring: React.FC<OrgMirroringProps> = ({orgName}) => {
           isCancellingSync={configHook.isCancellingSync}
           isOrgSyncing={configHook.isOrgSyncing}
           onSyncNow={
-            isReadOnlySuperUser
+            isReadOnly
               ? undefined
               : async () => {
                   try {
@@ -222,7 +223,7 @@ export const OrgMirroring: React.FC<OrgMirroringProps> = ({orgName}) => {
                 }
           }
           onToggleEnabled={
-            isReadOnlySuperUser
+            isReadOnly
               ? undefined
               : async (checked, onChange) => {
                   try {
@@ -264,7 +265,7 @@ export const OrgMirroring: React.FC<OrgMirroringProps> = ({orgName}) => {
           isVerifying={configHook.isVerifying}
           isCancellingSync={configHook.isCancellingSync}
           onCancelSync={
-            isReadOnlySuperUser
+            isReadOnly
               ? undefined
               : async () => {
                   try {
@@ -283,7 +284,7 @@ export const OrgMirroring: React.FC<OrgMirroringProps> = ({orgName}) => {
                 }
           }
           onVerifyConnection={
-            isReadOnlySuperUser
+            isReadOnly
               ? undefined
               : async () => {
                   try {
@@ -322,7 +323,7 @@ export const OrgMirroring: React.FC<OrgMirroringProps> = ({orgName}) => {
             className="pf-v6-u-display-block pf-v6-u-mx-auto"
             type="submit"
             isDisabled={
-              isReadOnlySuperUser ||
+              isReadOnly ||
               !formHook.isValid ||
               (configHook.config && !formHook.isDirty)
             }
@@ -338,7 +339,7 @@ export const OrgMirroring: React.FC<OrgMirroringProps> = ({orgName}) => {
               type="button"
               onClick={() => setIsDeleteModalOpen(true)}
               data-testid="delete-mirror-button"
-              isDisabled={isReadOnlySuperUser}
+              isDisabled={isReadOnly}
             >
               Delete Mirror Configuration
             </Button>

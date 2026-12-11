@@ -197,6 +197,7 @@ export default function TeamsViewList(props: TeamsViewListProps) {
   const setRepoPermModal = (
     <SetRepoPermissionForTeamModal
       isModalOpen={isSetRepoPermModalOpen}
+      isReadOnly={props.isReadOnly}
       handleModalToggle={() =>
         setIsSetRepoPermModalOpen(!isSetRepoPermModalOpen)
       }

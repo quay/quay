@@ -1,3 +1,7 @@
+import {
+  getErrorMessageFromUnknown,
+  ResourceError,
+} from 'src/resources/ErrorHandling';
 import {useForm} from 'react-hook-form';
 import {AlertVariant} from 'src/contexts/UIContext';
 import {
@@ -37,9 +41,10 @@ export const useOAuthApplicationForm = (
 
   // Create OAuth application mutation
   const {createOAuthApplication} = useCreateOAuthApplication(orgName, {
-    onError: (error) => {
-      const errorMessage =
-        error?.error?.message || error?.message || String(error);
+    onError: (error: unknown) => {
+      const errorMessage = getErrorMessageFromUnknown(
+        error instanceof ResourceError ? error.error : error,
+      );
       addAlert({
         variant: AlertVariant.Failure,
         title: 'Error creating application',

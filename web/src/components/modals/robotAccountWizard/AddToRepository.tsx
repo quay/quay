@@ -219,13 +219,15 @@ export default function AddToRepository(props: AddToRepositoryProps) {
     }
   };
 
-  updateRobotAccountsList();
+  if (!props.isReadOnly) updateRobotAccountsList();
 
   return (
     <>
       <Content>
         <Content component={ContentVariants.h1}>
-          Add to repository (optional)
+          {props.isReadOnly
+            ? 'Repository permissions'
+            : 'Add to repository (optional)'}
         </Content>
       </Content>
       <PageSection
@@ -234,57 +236,63 @@ export default function AddToRepository(props: AddToRepositoryProps) {
       >
         <Toolbar>
           <ToolbarContent>
-            <DropdownCheckbox
-              selectedItems={props.selectedRepos}
-              deSelectAll={props.setSelectedRepos}
-              allItemsList={props.repos}
-              itemsPerPageList={paginatedItems}
-              onItemSelect={onSelectItem}
-              id="add-repository-bulk-select"
-            />
+            {!props.isReadOnly && (
+              <DropdownCheckbox
+                selectedItems={props.selectedRepos}
+                deSelectAll={props.setSelectedRepos}
+                allItemsList={props.repos}
+                itemsPerPageList={paginatedItems}
+                onItemSelect={onSelectItem}
+                id="add-repository-bulk-select"
+              />
+            )}
             <SearchInput
               searchState={search}
               onChange={handleSearchChange}
               id="robot-wizard-repo-search"
             />
-            <ToolbarItem>
-              <ToggleGroup aria-label="Default with single selectable">
-                <ToggleGroupItem
-                  text="All"
-                  buttonId="All"
-                  isSelected={tableMode === 'All'}
-                  onChange={onTableModeChange}
-                />
-                <ToggleGroupItem
-                  text="Selected"
-                  buttonId="Selected"
-                  isSelected={tableMode === 'Selected'}
-                  onChange={onTableModeChange}
-                />
-              </ToggleGroup>
-            </ToolbarItem>
-            <ToolbarItem>
-              <Dropdown
-                onSelect={onKebabSelect}
-                toggle={(toggleRef: React.Ref<MenuToggleElement>) => (
-                  <MenuToggle
-                    ref={toggleRef}
-                    id="toggle-bulk-perms-kebab"
-                    aria-label="Toggle bulk permissions"
-                    variant="plain"
-                    onClick={() => setKebabOpen(!isKebabOpen)}
-                    isExpanded={isKebabOpen}
+            {!props.isReadOnly && (
+              <>
+                <ToolbarItem>
+                  <ToggleGroup aria-label="Default with single selectable">
+                    <ToggleGroupItem
+                      text="All"
+                      buttonId="All"
+                      isSelected={tableMode === 'All'}
+                      onChange={onTableModeChange}
+                    />
+                    <ToggleGroupItem
+                      text="Selected"
+                      buttonId="Selected"
+                      isSelected={tableMode === 'Selected'}
+                      onChange={onTableModeChange}
+                    />
+                  </ToggleGroup>
+                </ToolbarItem>
+                <ToolbarItem>
+                  <Dropdown
+                    onSelect={onKebabSelect}
+                    toggle={(toggleRef: React.Ref<MenuToggleElement>) => (
+                      <MenuToggle
+                        ref={toggleRef}
+                        id="toggle-bulk-perms-kebab"
+                        aria-label="Toggle bulk permissions"
+                        variant="plain"
+                        onClick={() => setKebabOpen(!isKebabOpen)}
+                        isExpanded={isKebabOpen}
+                      >
+                        <EllipsisVIcon />
+                      </MenuToggle>
+                    )}
+                    isOpen={isKebabOpen}
+                    onOpenChange={(isOpen) => setKebabOpen(isOpen)}
+                    shouldFocusToggleOnSelect
                   >
-                    <EllipsisVIcon />
-                  </MenuToggle>
-                )}
-                isOpen={isKebabOpen}
-                onOpenChange={(isOpen) => setKebabOpen(isOpen)}
-                shouldFocusToggleOnSelect
-              >
-                {kebabItems}
-              </Dropdown>
-            </ToolbarItem>
+                    {kebabItems}
+                  </Dropdown>
+                </ToolbarItem>
+              </>
+            )}
             <ToolbarPagination
               itemsList={filteredItems}
               perPage={perPage}
@@ -310,6 +318,7 @@ export default function AddToRepository(props: AddToRepositoryProps) {
                 <Tr>
                   <Td
                     select={{
+                      isDisabled: props.isReadOnly,
                       rowIndex,
                       onSelect: (_event, isSelecting) =>
                         onSelectItem(repo, rowIndex, isSelecting),
@@ -319,18 +328,22 @@ export default function AddToRepository(props: AddToRepositoryProps) {
                   />
                   <Td dataLabel={ColumnNames.name}>{repo.name}</Td>
                   <Td dataLabel={ColumnNames.permissions}>
-                    <DropdownWithDescription
-                      dropdownItems={props.dropdownItems}
-                      selectedVal={fetchRepoPermission(repo)}
-                      onSelect={updateRepoPerms}
-                      repo={repo}
-                      isItemSelected={isItemSelected(repo)}
-                      OnRowSelect={onSelectItem}
-                      rowIndex={rowIndex}
-                      setUserEntry={setUserEntry}
-                      isUserEntry={isUserEntry}
-                      wizarStep={props.isWizardStep ?? false}
-                    />
+                    {props.isReadOnly ? (
+                      robotRepoPermsMapping[repo.name] || 'None'
+                    ) : (
+                      <DropdownWithDescription
+                        dropdownItems={props.dropdownItems}
+                        selectedVal={fetchRepoPermission(repo)}
+                        onSelect={updateRepoPerms}
+                        repo={repo}
+                        isItemSelected={isItemSelected(repo)}
+                        OnRowSelect={onSelectItem}
+                        rowIndex={rowIndex}
+                        setUserEntry={setUserEntry}
+                        isUserEntry={isUserEntry}
+                        wizarStep={props.isWizardStep ?? false}
+                      />
+                    )}
                   </Td>
                   <Td dataLabel={ColumnNames.lastUpdated}>
                     {repo.last_modified
@@ -368,6 +381,7 @@ interface AddToRepositoryProps {
   setSelectedRepoPerms: (repoPerm) => void;
   robotPermissions?: any[];
   isWizardStep?: boolean;
+  isReadOnly?: boolean;
   robotName?: string;
   fetchingRobotPerms?: boolean;
   setPrevRepoPerms?: (preVal) => void;

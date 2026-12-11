@@ -17,12 +17,12 @@ import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import {IDefaultPermission} from 'src/hooks/UseDefaultPermissions';
 import {TrashIcon} from '@patternfly/react-icons';
 import {OrganizationDrawerContentType} from 'src/routes/OrganizationsList/Organization/Organization';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export default function DefaultPermissionsToolbar(
   props: DefaultPermissionsToolbarProps,
 ) {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
 
   const handleSearchChange = (searchState) => {
     props.setSearch(searchState);
@@ -55,7 +55,7 @@ export default function DefaultPermissionsToolbar(
               />
             </FlexItem>
           </Flex>
-          {!isReadOnlySuperUser && (
+          {!isReadOnly && (
             <Button
               onClick={() =>
                 props.setDrawerContent(
@@ -67,7 +67,7 @@ export default function DefaultPermissionsToolbar(
               Create default permission
             </Button>
           )}
-          {!isReadOnlySuperUser && (
+          {!isReadOnly && (
             <Conditional if={props.selectedItems?.length !== 0}>
               <ToolbarItem>
                 <Button
@@ -109,6 +109,7 @@ export default function DefaultPermissionsToolbar(
 }
 
 interface DefaultPermissionsToolbarProps {
+  orgName: string;
   selectedItems: IDefaultPermission[];
   deSelectAll: () => void;
   allItems: IDefaultPermission[];

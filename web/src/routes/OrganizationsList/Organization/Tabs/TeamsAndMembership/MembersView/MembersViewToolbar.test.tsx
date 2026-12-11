@@ -1,15 +1,14 @@
 import {render, screen} from 'src/test-utils';
 import MembersViewToolbar from './MembersViewToolbar';
 
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
 
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
 }));
 
 const defaultProps = {
+  orgName: 'myorg',
   selectedMembers: [],
   deSelectAll: vi.fn(),
   allItems: [],
@@ -28,7 +27,7 @@ const defaultProps = {
 describe('MembersViewToolbar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+    mockUseNamespaceReadOnly.mockReturnValue(false);
   });
 
   it('shows create team button for non-readonly user', () => {
@@ -37,7 +36,7 @@ describe('MembersViewToolbar', () => {
   });
 
   it('hides create team button for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     render(<MembersViewToolbar {...defaultProps} />);
     expect(
       screen.queryByTestId('create-new-team-button'),

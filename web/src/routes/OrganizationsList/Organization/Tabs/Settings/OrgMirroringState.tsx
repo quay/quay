@@ -11,7 +11,7 @@ import {useSearchParams} from 'react-router-dom';
 import {useOrgMirrorExists} from 'src/hooks/UseOrgMirrorExists';
 import {useFetchProxyCacheConfig} from 'src/hooks/UseProxyCache';
 import {useNamespaceImmutabilityPolicies} from 'src/hooks/UseNamespaceImmutabilityPolicies';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 interface OrgMirroringStateProps {
   organizationName: string;
@@ -20,7 +20,7 @@ interface OrgMirroringStateProps {
 export const OrgMirroringState = ({
   organizationName,
 }: OrgMirroringStateProps) => {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(organizationName);
   const [selectedState, setSelectedState] = useState<'NORMAL' | 'MIRROR'>(
     'NORMAL',
   );
@@ -149,7 +149,7 @@ export const OrgMirroringState = ({
           variant="primary"
           size="sm"
           isDisabled={
-            isReadOnlySuperUser ||
+            isReadOnly ||
             selectedState === 'NORMAL' ||
             isPoliciesLoading ||
             isProxyCacheLoading ||
