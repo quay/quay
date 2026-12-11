@@ -63,20 +63,13 @@ def upgrade(op, tables, tester):
             ON CONFLICT (organization_id) DO NOTHING
         """))
 
-    # Commented tester.populate_table() out, as the data copying above already
-    # inserts a row for every organization, and organization_id is unique,
-    # so a fake row would collide.
+    # Data copying above already inserts a row for every organization,
+    # and organization_id is unique, so a fake row would collide.
+    # Therefore, we removed the tested.populate_table() here.
+    #
     # Only fails if TEST_MIGRATE=true which tests the migration paths.
     #
     # See https://github.com/quay/quay/blob/master/data/migrations/migration.sh
-
-    # tester.populate_table(
-    #     "organizationcontactemail",
-    #     [
-    #         ("organization_id", tester.TestDataType.Foreign("user")),
-    #         ("contact_email", tester.TestDataType.String),
-    #     ],
-    # )
 
 
 def downgrade(op, tables, tester):
