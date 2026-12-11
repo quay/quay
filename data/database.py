@@ -59,13 +59,21 @@ from util.metrics.prometheus import (
     db_pooled_connections_in_use,
 )
 from util.names import urn_generator
-from util.validation import validate_postgres_precondition
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_DB_CONNECT_TIMEOUT = 10  # seconds
 
 DEFAULT_PROXY_CACHE_EXPIRATION = 86400  # 24 hours, in seconds
+
+# Default values for TCP level liveness probes for PostgreSQL connections; DB_CONNECTION_ARGS
+# will overwrite them if defined.
+DEFAULT_DB_TCP_USER_TIMEOUT_MS = 10000  # max time sent data may stay unacknowledged
+DEFAULT_DB_KEEPALIVES_IDLE = 30  # seconds idle before the first keepalive probe triggers
+DEFAULT_DB_KEEPALIVES_INTERVAL = 10  # seconds between unanswered probes
+
+# Number of probes that can be unanswered before the connection is dropped
+DEFAULT_DB_KEEPALIVES_COUNT = 3
 
 
 # IMAGE_NOT_SCANNED_ENGINE_VERSION is the version found in security_indexed_engine when the
@@ -111,13 +119,6 @@ SCHEME_ESTIMATOR_FUNCTION = {
     "postgresql": normal_row_count,
     "postgresql+psycopg": normal_row_count,
 }
-
-
-PRECONDITION_VALIDATION = {
-    "postgresql": validate_postgres_precondition,
-    "postgresql+psycopg": validate_postgres_precondition,
-}
-
 
 _EXTRA_ARGS = {
     "mysql": dict(charset="utf8mb4"),
@@ -442,29 +443,6 @@ def validate_database_url(url, db_kwargs, connect_timeout=5):
             pass
 
 
-def validate_database_precondition(url, db_kwargs, connect_timeout=5):
-    """
-    Validates that we can connect to the given database URL and the database meets our precondition.
-
-    Raises an exception if the validation fails.
-    """
-    db_kwargs = db_kwargs.copy()
-    try:
-        driver = _db_from_url(
-            url, db_kwargs, connect_timeout=connect_timeout, allow_retry=False, allow_pooling=False
-        )
-        driver.connect()
-        pre_condition_check = PRECONDITION_VALIDATION.get(make_url(url).drivername)
-        if pre_condition_check:
-            pre_condition_check(driver)
-
-    finally:
-        try:
-            driver.close()
-        except:
-            pass
-
-
 def _wrap_for_retry(driver):
     return type("Retrying" + driver.__name__, (RetryOperationalError, driver), {})
 
@@ -576,6 +554,20 @@ def _db_from_url(
             f"Unsupported database scheme {parsed_url.drivername}. For PostgreSQL use postgresql:// as driver scheme."
         )
 
+    # Peewee's pool checks a reused connection with SELECT 1 while holding the pool lock.
+    # tcp_user_timeout bounds how long that probe (or any query) waits on a peer that has
+    # silently gone away; keepalives detect peers that died while the connection sat idle
+    # in the pool. psycopg passes these through to libpq as connection parameters.
+    if parsed_url.drivername.startswith("postgresql"):
+        db_kwargs.setdefault("tcp_user_timeout", DEFAULT_DB_TCP_USER_TIMEOUT_MS)
+        db_kwargs.setdefault("keepalives_idle", DEFAULT_DB_KEEPALIVES_IDLE)
+        db_kwargs.setdefault("keepalives_interval", DEFAULT_DB_KEEPALIVES_INTERVAL)
+        db_kwargs.setdefault("keepalives_count", DEFAULT_DB_KEEPALIVES_COUNT)
+
+        # set default prepared statements threshold
+        # default value is None: do not use prepared statements at all
+        db_kwargs.setdefault("prepare_threshold", None)
+
     drivers = _SCHEME_DRIVERS[parsed_url.drivername]
     driver = drivers.driver
     # Skip connection pooling for SQLite - use single connection
@@ -588,10 +580,16 @@ def _db_from_url(
         db_kwargs["stale_timeout"] = db_kwargs.get("stale_timeout", None)
         db_kwargs["max_connections"] = db_kwargs.get("max_connections", None)
         logger.info(
-            "Connection pooling enabled for %s; stale timeout: %s; max connection count: %s",
+            "Connection pooling enabled for %s; stale timeout: %s; max connection count: %s, tcp user timeout: %s, "
+            "keepalive idle probe timeout: %s, keepalive probe interval: %s, "
+            "keepalive probe count before connection is is dropped: %s",
             parsed_url.drivername,
             db_kwargs["stale_timeout"],
             db_kwargs["max_connections"],
+            db_kwargs["tcp_user_timeout"],
+            db_kwargs["keepalives_idle"],
+            db_kwargs["keepalives_interval"],
+            db_kwargs["keepalives_count"],
         )
     else:
         logger.info("Connection pooling disabled for %s", parsed_url.drivername)
