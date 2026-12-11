@@ -1,6 +1,6 @@
 import {Banner, Flex, FlexItem, Page} from '@patternfly/react-core';
 
-import {Navigate, Outlet, Route, Routes} from 'react-router-dom';
+import {Navigate, Outlet, Route, Routes, useLocation} from 'react-router-dom';
 import {RecoilRoot} from 'recoil';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 
@@ -46,19 +46,32 @@ const OverviewList = lazy(() => import('./OverviewList/OverviewList'));
  * StandaloneMain the plugin shell renders no global <Alerts />, so those alerts
  * were stored and never shown. A shell-level renderer would show every alert
  * twice on pages that render their own (general settings, quota, proxy cache,
- * billing), so render one only for the routes that need it. Stored alerts are
- * cleared when leaving, because the plugin does not clear them on navigation
- * and a stale one would otherwise reappear on those other pages.
+ * billing), so render one only for the routes that need it.
  */
 function WithPluginAlerts({children}: {children: React.ReactNode}) {
-  const {clearAllAlerts} = useUI();
-  useEffect(() => clearAllAlerts, [clearAllAlerts]);
   return (
     <>
       <Alerts />
       {children}
     </>
   );
+}
+
+/**
+ * Drops stored alerts whenever the route changes, as StandaloneMain does.
+ *
+ * This has to live in the shell, not in a route wrapper: moving between two
+ * repositories keeps the same wrapper mounted, and mutation callbacks can add
+ * an alert after the user has already left (so it is stored with no renderer
+ * and would otherwise appear on the next page that has one).
+ */
+function ClearAlertsOnNavigation() {
+  const {clearAllAlerts} = useUI();
+  const {pathname} = useLocation();
+  useEffect(() => {
+    clearAllAlerts();
+  }, [pathname, clearAllAlerts]);
+  return null;
 }
 
 const NavigationRoutes = [
@@ -168,6 +181,7 @@ function PluginMain() {
           setModalOpen={setConfirmUserModalOpen}
         />
       )}
+      <ClearAlertsOnNavigation />
       {user?.prompts && user.prompts.includes('confirm_username') ? (
         <NewUserEmptyPage setCreateUserModalOpen={setConfirmUserModalOpen} />
       ) : (
