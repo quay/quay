@@ -10,7 +10,7 @@ import {
   ToolbarItem,
 } from '@patternfly/react-core';
 import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {SearchState} from 'src/components/toolbar/SearchTypes';
 import {DropdownCheckbox} from 'src/components/toolbar/DropdownCheckbox';
 import {FilterWithDropdown} from 'src/components/toolbar/FilterWithDropdown';
@@ -30,7 +30,6 @@ export default function TeamView(props: TeamViewProps) {
   const [tableMode, setTableMode] = useState<TableModeType>('All');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
-  const [tableItems, setTableItems] = useState([]);
   const [search, setSearch] = useState<SearchState>({
     query: '',
     field: 'name',
@@ -42,16 +41,16 @@ export default function TeamView(props: TeamViewProps) {
     setPage(1);
   };
 
+  const tableItems = useMemo(
+    () => (tableMode === 'All' ? props.items : props.selectedTeams),
+    [tableMode, props.items, props.selectedTeams],
+  );
+
   useEffect(() => {
-    if (tableMode == 'All') {
-      setTableItems(props.items);
-    } else if (tableMode == 'Selected') {
-      setTableItems(props.selectedTeams);
-    }
     if (props.searchInputText) {
       setSearchInputText(props.searchInputText);
     }
-  });
+  }, [props.searchInputText]);
 
   const filteredItems =
     search.query !== ''
@@ -68,6 +67,7 @@ export default function TeamView(props: TeamViewProps) {
 
   const onTableModeChange: ToggleGroupItemProps['onChange'] = (event) => {
     const id = event.currentTarget.id;
+    setPage(1);
     setTableMode(id as TableModeType);
   };
 
