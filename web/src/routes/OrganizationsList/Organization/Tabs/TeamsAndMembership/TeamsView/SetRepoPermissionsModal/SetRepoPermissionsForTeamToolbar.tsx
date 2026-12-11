@@ -35,14 +35,16 @@ export default function SetRepoPermissionsForTeamModalToolbar(
     <>
       <Toolbar>
         <ToolbarContent>
-          <DropdownCheckbox
-            selectedItems={props.selectedRepoPerms}
-            deSelectAll={props.deSelectAll}
-            allItemsList={props.allItems}
-            itemsPerPageList={props.paginatedItems}
-            onItemSelect={props.onItemSelect}
-            id="add-repository-bulk-select"
-          />
+          {!props.isReadOnly && (
+            <DropdownCheckbox
+              selectedItems={props.selectedRepoPerms}
+              deSelectAll={props.deSelectAll}
+              allItemsList={props.allItems}
+              itemsPerPageList={props.paginatedItems}
+              onItemSelect={props.onItemSelect}
+              id="add-repository-bulk-select"
+            />
+          )}
           <SearchDropdown
             items={props.searchOptions}
             searchState={props.search}
@@ -58,7 +60,9 @@ export default function SetRepoPermissionsForTeamModalToolbar(
             </FlexItem>
           </Flex>
           <ToolbarItem>
-            <Conditional if={props.selectedRepoPerms?.length > 0}>
+            <Conditional
+              if={!props.isReadOnly && props.selectedRepoPerms?.length > 0}
+            >
               <Kebab
                 isKebabOpen={props.isKebabOpen}
                 setKebabOpen={props.setKebabOpen}
@@ -103,6 +107,7 @@ export default function SetRepoPermissionsForTeamModalToolbar(
 }
 
 interface SetRepoPermissionsForTeamModalToolbarProps {
+  isReadOnly: boolean;
   selectedRepoPerms: ITeamRepoPerms[];
   deSelectAll: () => void;
   allItems: ITeamRepoPerms[];

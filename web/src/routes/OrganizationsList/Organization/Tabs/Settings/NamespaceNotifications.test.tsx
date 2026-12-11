@@ -5,12 +5,10 @@ import {
   NamespaceNotificationMethodType,
 } from 'src/resources/NamespaceNotificationResource';
 
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
 
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
 }));
 
 const mockUseQuayConfig = vi.hoisted(() =>
@@ -62,7 +60,7 @@ vi.mock('./NamespaceNotificationsKebab', () => ({
 describe('NamespaceNotifications', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+    mockUseNamespaceReadOnly.mockReturnValue(false);
     mockUseQuayConfig.mockReturnValue({
       features: {QUOTA_NOTIFICATIONS: true},
       config: {REGISTRY_TITLE_SHORT: 'Quay'},
@@ -224,7 +222,7 @@ describe('NamespaceNotifications', () => {
   });
 
   it('hides create button for readonly superuser in empty state', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     mockUseNamespaceNotifications.mockReturnValue({
       notifications: [],
       loading: false,
@@ -240,7 +238,7 @@ describe('NamespaceNotifications', () => {
   });
 
   it('hides create button for readonly superuser in table view', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     const notifications = [
       {
         uuid: 'n1',
@@ -267,7 +265,7 @@ describe('NamespaceNotifications', () => {
   });
 
   it('hides notification kebab for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     const notifications = [
       {
         uuid: 'n1',

@@ -167,12 +167,19 @@ export default function SetRepoPermissionForTeamModal(
       isOpen={props.isModalOpen}
       onClose={props.handleModalToggle}
     >
-      <ModalHeader title={`Set repository permissions for ${props.teamName}`} />
+      <ModalHeader
+        title={
+          props.isReadOnly
+            ? `Repository permissions for ${props.teamName}`
+            : `Set repository permissions for ${props.teamName}`
+        }
+      />
       <ModalBody>
         {!teamRepoPerms?.length ? (
           emptyPermComponent
         ) : (
           <SetRepoPermissionsToolbar
+            isReadOnly={props.isReadOnly}
             selectedRepoPerms={selectedRepoPerms}
             deSelectAll={() => setSelectedRepoPerms([])}
             allItems={filteredTeamRepoPerms}
@@ -204,6 +211,7 @@ export default function SetRepoPermissionForTeamModal(
                     <Td
                       select={{
                         rowIndex,
+                        isDisabled: props.isReadOnly,
                         onSelect: (_event, isSelecting) =>
                           onSelectRepoPerm(repoPerm, rowIndex, isSelecting),
                         isSelected:
@@ -214,14 +222,18 @@ export default function SetRepoPermissionForTeamModal(
                       {repoPerm.repoName}
                     </Td>
                     <Td dataLabel={setRepoPermForTeamColumnNames.permissions}>
-                      <SetRepoPermForTeamRoleDropDown
-                        organizationName={props.organizationName}
-                        teamName={props.teamName}
-                        repoPerm={repoPerm}
-                        updateModifiedRepoPerms={updateModifiedRepoPerms}
-                        isItemSelected={isItemSelected(repoPerm)}
-                        selectedVal={fetchRepoPermission(repoPerm)}
-                      />
+                      {props.isReadOnly ? (
+                        repoPerm.role
+                      ) : (
+                        <SetRepoPermForTeamRoleDropDown
+                          organizationName={props.organizationName}
+                          teamName={props.teamName}
+                          repoPerm={repoPerm}
+                          updateModifiedRepoPerms={updateModifiedRepoPerms}
+                          isItemSelected={isItemSelected(repoPerm)}
+                          selectedVal={fetchRepoPermission(repoPerm)}
+                        />
+                      )}
                     </Td>
                     <Td dataLabel={setRepoPermForTeamColumnNames.lastUpdate}>
                       {formatDate(repoPerm.lastModified)}
@@ -234,23 +246,25 @@ export default function SetRepoPermissionForTeamModal(
         )}
       </ModalBody>
       <ModalFooter>
-        <Button
-          id="update-team-repo-permissions"
-          key="confirm"
-          variant="primary"
-          onClick={setRepoPermForTeamHandler}
-          form="modal-with-form-form"
-          isDisabled={modifiedRepoPerms?.length === 0}
-        >
-          Update
-        </Button>
+        {!props.isReadOnly && (
+          <Button
+            id="update-team-repo-permissions"
+            key="confirm"
+            variant="primary"
+            onClick={setRepoPermForTeamHandler}
+            form="modal-with-form-form"
+            isDisabled={modifiedRepoPerms?.length === 0}
+          >
+            Update
+          </Button>
+        )}
         <Button
           id="update-team-repo-permissions-cancel"
           key="cancel"
           variant="link"
           onClick={props.handleModalToggle}
         >
-          Cancel
+          {props.isReadOnly ? 'Close' : 'Cancel'}
         </Button>
       </ModalFooter>
     </Modal>
@@ -261,5 +275,6 @@ interface SetRepoPermissionForTeamModalProps {
   organizationName: string;
   teamName: string;
   isModalOpen: boolean;
+  isReadOnly: boolean;
   handleModalToggle: () => void;
 }

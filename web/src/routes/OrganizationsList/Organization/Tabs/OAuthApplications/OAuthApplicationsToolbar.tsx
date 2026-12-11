@@ -16,12 +16,12 @@ import {SearchState} from 'src/components/toolbar/SearchTypes';
 import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import {TrashIcon} from '@patternfly/react-icons';
 import type {IOAuthApplication} from 'src/resources/OAuthApplicationTypes';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 const OAuthApplicationsToolbar: React.FC<OAuthApplicationsToolbarProps> = (
   props,
 ): React.ReactElement => {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
 
   const handleSearchChange = (searchState) => {
     props.setSearch(searchState);
@@ -53,7 +53,7 @@ const OAuthApplicationsToolbar: React.FC<OAuthApplicationsToolbarProps> = (
             />
           </FlexItem>
         </Flex>
-        {!isReadOnlySuperUser && (
+        {!isReadOnly && (
           <Button
             onClick={props.handleCreateModalToggle}
             data-testid="create-oauth-application-button"
@@ -61,7 +61,7 @@ const OAuthApplicationsToolbar: React.FC<OAuthApplicationsToolbarProps> = (
             Create OAuth Application
           </Button>
         )}
-        {!isReadOnlySuperUser && (
+        {!isReadOnly && (
           <Conditional if={props.selectedItems?.length !== 0}>
             <ToolbarItem>
               <Button
@@ -91,6 +91,7 @@ const OAuthApplicationsToolbar: React.FC<OAuthApplicationsToolbarProps> = (
 };
 
 interface OAuthApplicationsToolbarProps {
+  orgName: string;
   selectedItems: IOAuthApplication[];
   deSelectAll: () => void;
   allItems: IOAuthApplication[];

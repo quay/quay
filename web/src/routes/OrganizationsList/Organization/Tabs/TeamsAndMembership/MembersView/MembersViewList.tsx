@@ -156,6 +156,7 @@ export default function MembersViewList(props: MembersViewListProps) {
     <>
       <PageSection hasBodyWrapper={false}>
         <MembersViewToolbar
+          orgName={props.organizationName}
           selectedMembers={selectedMembers}
           deSelectAll={() => setSelectedMembers([])}
           allItems={filteredMembers}

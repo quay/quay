@@ -61,6 +61,7 @@ export const OrgMirroringConfiguration: React.FC<
       {config && (
         <FormCheckbox
           name="isEnabled"
+          isDisabled={!onToggleEnabled}
           control={control}
           label="Enabled"
           fieldId="is_enabled"

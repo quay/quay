@@ -4,12 +4,10 @@ import {fetchProxyCacheConfig} from 'src/resources/ProxyCacheResource';
 import type {ImmutabilityPolicy} from 'src/resources/ImmutabilityPolicyResource';
 
 const mockPolicies = vi.hoisted(() => ({current: [] as ImmutabilityPolicy[]}));
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
 
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
 }));
 
 const mockUseQuayConfig = vi.hoisted(() => vi.fn());
@@ -48,7 +46,7 @@ vi.mock('src/hooks/UseNamespaceImmutabilityPolicies', () => ({
 
 beforeEach(() => {
   mockPolicies.current = [];
-  mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+  mockUseNamespaceReadOnly.mockReturnValue(false);
 });
 
 function setProxyCacheFeature(enabled: boolean) {
@@ -115,22 +113,22 @@ describe('ImmutabilityPolicies readonly superuser guards', () => {
   });
 
   it('hides Add Policy from a readonly superuser in the empty state', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     render(<ImmutabilityPolicies org="myorg" />);
     expect(screen.queryByText('Add Policy')).not.toBeInTheDocument();
   });
 
   it.each([false, true])(
     'guards write actions with an existing policy when readonly is %s',
-    async (isReadOnlySuperUser) => {
-      mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser});
+    async (isReadOnly) => {
+      mockUseNamespaceReadOnly.mockReturnValue(isReadOnly);
       mockPolicies.current = [
         {uuid: '1', tagPattern: 'latest', tagPatternMatches: true},
       ];
       render(<ImmutabilityPolicies org="myorg" />);
       await screen.findByText('latest');
       for (const name of ['Add Policy', 'Edit policy', 'Delete policy']) {
-        if (isReadOnlySuperUser) {
+        if (isReadOnly) {
           expect(screen.queryByRole('button', {name})).not.toBeInTheDocument();
         } else {
           expect(screen.getByRole('button', {name})).toBeInTheDocument();

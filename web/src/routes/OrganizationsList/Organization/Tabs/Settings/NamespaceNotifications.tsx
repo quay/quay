@@ -35,7 +35,7 @@ import {
 } from 'src/resources/NamespaceNotificationResource';
 import NamespaceNotificationsCreateForm from './NamespaceNotificationsCreateForm';
 import NamespaceNotificationsKebab from './NamespaceNotificationsKebab';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 const EVENT_TITLES: Record<NamespaceNotificationEventType, string> = {
   [NamespaceNotificationEventType.quotaWarning]: 'Quota Warning',
@@ -126,7 +126,7 @@ export default function NamespaceNotifications({
   organizationName,
   isUser = false,
 }: NamespaceNotificationsProps) {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(organizationName);
   const config = useQuayConfig();
   const registryTitle = config?.config?.REGISTRY_TITLE_SHORT || 'Quay';
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -175,7 +175,7 @@ export default function NamespaceNotifications({
           title="No notifications configured"
           body="Configure notifications to receive alerts when quota thresholds are crossed"
           button={
-            !isReadOnlySuperUser ? (
+            !isReadOnly ? (
               <Button
                 data-testid="create-ns-notification-btn"
                 onClick={() => setIsCreateOpen(true)}
@@ -199,7 +199,7 @@ export default function NamespaceNotifications({
     <>
       <Toolbar>
         <ToolbarContent>
-          {!isReadOnlySuperUser && (
+          {!isReadOnly && (
             <ToolbarItem>
               <Button
                 data-testid="create-ns-notification-btn"
@@ -276,7 +276,7 @@ export default function NamespaceNotifications({
                 )}
               </Td>
               <Td data-label="kebab">
-                {!isReadOnlySuperUser && (
+                {!isReadOnly && (
                   <NamespaceNotificationsKebab
                     orgname={organizationName}
                     isUser={isUser}

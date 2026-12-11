@@ -1,90 +1,80 @@
-import {render, screen} from 'src/test-utils';
+import {render, screen, userEvent} from 'src/test-utils';
 import {ProxyCacheConfig} from './ProxyCacheConfig';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
+import {useFetchProxyCacheConfig} from 'src/hooks/UseProxyCache';
 
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
-
-const mockUseFetchProxyCacheConfig = vi.hoisted(() =>
-  vi.fn(() => ({
-    fetchedProxyCacheConfig: {
-      upstream_registry: 'docker.io',
-      expiration_s: 86400,
-    },
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: vi.fn(),
+}));
+vi.mock('src/hooks/UseProxyCache', () => ({
+  useFetchProxyCacheConfig: vi.fn(),
+  useValidateProxyCacheConfig: () => ({proxyCacheConfigValidation: vi.fn()}),
+  useCreateProxyCacheConfig: () => ({createProxyCacheConfigMutation: vi.fn()}),
+  useDeleteProxyCacheConfig: () => ({deleteProxyCacheConfigMutation: vi.fn()}),
+}));
+vi.mock('src/hooks/UseOrgMirrorExists', () => ({
+  useOrgMirrorExists: () => ({
+    isOrgMirrored: false,
     isLoading: false,
     isError: false,
-  })),
-);
-
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
-}));
-
-vi.mock('src/hooks/UseProxyCache', () => ({
-  useFetchProxyCacheConfig: mockUseFetchProxyCacheConfig,
-  useCreateProxyCacheConfig: () => ({
-    createProxyCacheConfig: vi.fn(),
-    isCreating: false,
-    errorCreating: null,
-    successCreating: false,
-  }),
-  useDeleteProxyCacheConfig: () => ({
-    deleteProxyCacheConfig: vi.fn(),
-    isDeleting: false,
-    errorDeleting: null,
-    successDeleting: false,
   }),
 }));
-
-vi.mock('src/hooks/UseOrgMirrorExists', () => ({
-  useOrgMirrorExists: () => ({exists: false, isLoading: false}),
-}));
-
 vi.mock('src/hooks/UseNamespaceImmutabilityPolicies', () => ({
   useNamespaceImmutabilityPolicies: () => ({
-    policies: [],
+    nsPolicies: [],
     isLoading: false,
+    isError: false,
   }),
 }));
-
 vi.mock('src/hooks/UseQuayConfig', () => ({
   useQuayConfigWithLoading: () => ({
-    config: {features: {PROXY_CACHE: true}, config: {}},
-    loading: false,
+    config: {features: {PROXY_CACHE: true}},
+    isLoading: false,
   }),
-  useQuayConfig: () => ({
-    features: {PROXY_CACHE: true},
-    config: {},
-  }),
-}));
-
-vi.mock('src/routes/Alerts', () => ({
-  default: () => null,
 }));
 
 describe('ProxyCacheConfig', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
-  });
-
-  it('enables save button for non-readonly user', () => {
-    render(<ProxyCacheConfig organizationName="myorg" isUser={false} />);
-    const saveBtn = screen.getByText('Save');
-    expect(saveBtn.closest('button')).not.toBeDisabled();
-  });
-
-  it('disables save button for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
-    render(<ProxyCacheConfig organizationName="myorg" isUser={false} />);
-    const saveBtn = screen.getByText('Save');
-    expect(saveBtn.closest('button')).toBeDisabled();
-  });
-
-  it('disables delete button for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
-    render(<ProxyCacheConfig organizationName="myorg" isUser={false} />);
-    const deleteBtn = screen.getByText('Delete');
-    expect(deleteBtn.closest('button')).toBeDisabled();
-  });
+  it.each([true, false])(
+    'checks write access to Save on an unconfigured cache (readonly=%s)',
+    async (isReadOnly) => {
+      vi.mocked(useNamespaceReadOnly).mockReturnValue(isReadOnly);
+      vi.mocked(useFetchProxyCacheConfig).mockReturnValue({
+        fetchedProxyCacheConfig: undefined,
+        isLoadingProxyCacheConfig: false,
+        errorLoadingProxyCacheConfig: null,
+        isSuccessLoadingProxyCacheConfig: true,
+        isErrorProxyCacheConfig: false,
+        isProxyCacheConfigured: false,
+      });
+      render(<ProxyCacheConfig organizationName="myorg" isUser={false} />);
+      await userEvent
+        .setup()
+        .type(screen.getByTestId('remote-registry-input'), 'docker.io');
+      const save = screen.getByRole('button', {name: 'Save'});
+      if (isReadOnly) expect(save).toBeDisabled();
+      else expect(save).toBeEnabled();
+    },
+  );
+  it.each([true, false])(
+    'checks write access to Delete on a configured cache (readonly=%s)',
+    (isReadOnly) => {
+      vi.mocked(useNamespaceReadOnly).mockReturnValue(isReadOnly);
+      vi.mocked(useFetchProxyCacheConfig).mockReturnValue({
+        fetchedProxyCacheConfig: {
+          upstream_registry: 'docker.io',
+          expiration_s: 86400,
+        },
+        isLoadingProxyCacheConfig: false,
+        errorLoadingProxyCacheConfig: null,
+        isSuccessLoadingProxyCacheConfig: true,
+        isErrorProxyCacheConfig: false,
+        isProxyCacheConfigured: true,
+      });
+      render(<ProxyCacheConfig organizationName="myorg" isUser={false} />);
+      expect(screen.getByRole('button', {name: 'Save'})).toBeDisabled();
+      const remove = screen.getByRole('button', {name: 'Delete'});
+      if (isReadOnly) expect(remove).toBeDisabled();
+      else expect(remove).toBeEnabled();
+    },
+  );
 });

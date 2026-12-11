@@ -196,6 +196,7 @@ export default function DefaultPermissionsList(
           </Content>
         </Content>
         <DefaultPermissionsToolbar
+          orgName={props.orgName}
           selectedItems={selectedPermissions}
           deSelectAll={() => setSelectedPermissions([])}
           allItems={filteredPermissions}

@@ -1,9 +1,7 @@
 import {render, screen} from 'src/test-utils';
 import AutoPruning from './AutoPruning';
 
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
 
 const mockUseNamespaceAutoPrunePolicies = vi.hoisted(() =>
   vi.fn(() => ({
@@ -15,8 +13,8 @@ const mockUseNamespaceAutoPrunePolicies = vi.hoisted(() =>
   })),
 );
 
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
 }));
 
 vi.mock('src/hooks/UseNamespaceAutoPrunePolicies', () => ({
@@ -45,21 +43,10 @@ vi.mock('src/hooks/UseQuayConfig', () => ({
   useQuayConfig: () => ({config: {DEFAULT_NAMESPACE_AUTOPRUNE_POLICY: null}}),
 }));
 
-vi.mock('src/components/AutoPrunePolicyForm', () => ({
-  default: () => <div data-testid="autoprune-form-stub" />,
-}));
-
-vi.mock(
-  'src/routes/RepositoryDetails/Settings/RepositoryAutoPruningReadonlyPolicy',
-  () => ({
-    default: () => null,
-  }),
-);
-
 describe('AutoPruning', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+    mockUseNamespaceReadOnly.mockReturnValue(false);
     mockUseNamespaceAutoPrunePolicies.mockReturnValue({
       error: null,
       isSuccess: true,
@@ -82,7 +69,7 @@ describe('AutoPruning', () => {
   });
 
   it('hides add policy button for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     mockUseNamespaceAutoPrunePolicies.mockReturnValue({
       error: null,
       isSuccess: true,
@@ -92,17 +79,25 @@ describe('AutoPruning', () => {
     });
     render(<AutoPruning org="myorg" isUser={false} />);
     expect(screen.queryByText('Add Policy')).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('namespace-autoprune-policy-value'),
+    ).toHaveTextContent('10');
+    expect(
+      screen.queryByRole('button', {name: 'Save'}),
+    ).not.toBeInTheDocument();
   });
 
   it('renders form for empty policies for non-readonly user', () => {
     render(<AutoPruning org="myorg" isUser={false} />);
-    expect(screen.getByTestId('autoprune-form-stub')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Save'})).toBeInTheDocument();
   });
 
   it('does not auto-open form for readonly superuser with empty policies', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     render(<AutoPruning org="myorg" isUser={false} />);
-    expect(screen.queryByTestId('autoprune-form-stub')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {name: 'Save'}),
+    ).not.toBeInTheDocument();
   });
 
   it('renders spinner while loading', () => {

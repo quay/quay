@@ -12,12 +12,12 @@ import {
   IDefaultPermission,
   useDeleteDefaultPermission,
 } from 'src/hooks/UseDefaultPermissions';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export default function DeleteDefaultPermissionKebab(
   props: DefaultPermissionsDropdownProps,
 ) {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
   const [isOpen, setIsOpen] = useState(false);
   const {addAlert} = useUI();
 
@@ -45,7 +45,7 @@ export default function DeleteDefaultPermissionKebab(
     }
   }, [success]);
 
-  if (isReadOnlySuperUser) {
+  if (isReadOnly) {
     return null;
   }
 

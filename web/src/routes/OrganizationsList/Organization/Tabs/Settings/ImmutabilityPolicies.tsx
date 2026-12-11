@@ -26,20 +26,20 @@ import {isNullOrUndefined} from 'src/libs/utils';
 import {ImmutabilityPolicy} from 'src/resources/ImmutabilityPolicyResource';
 import ImmutabilityPolicyForm from 'src/components/ImmutabilityPolicyForm';
 import {getErrorMessageFromUnknown} from 'src/resources/ErrorHandling';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 function PolicyActionButtons({
   uuid,
   onEdit,
   onDelete,
-  isReadOnlySuperUser,
+  isReadOnly,
 }: {
   uuid: string;
   onEdit: (uuid: string) => void;
   onDelete: (uuid: string) => void;
-  isReadOnlySuperUser?: boolean;
+  isReadOnly?: boolean;
 }) {
-  if (isReadOnlySuperUser) {
+  if (isReadOnly) {
     return null;
   }
 
@@ -64,7 +64,7 @@ function PolicyActionButtons({
 }
 
 export default function ImmutabilityPolicies(props: ImmutabilityPoliciesProps) {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(props.org);
   const [policies, setPolicies] = useState<ImmutabilityPolicy[]>([]);
   const [editingPolicyUuid, setEditingPolicyUuid] = useState<string | null>(
     null,
@@ -193,7 +193,7 @@ export default function ImmutabilityPolicies(props: ImmutabilityPoliciesProps) {
     <>
       <div className="pf-v6-u-display-flex pf-v6-u-justify-content-space-between pf-v6-u-align-items-center pf-v6-u-pb-sm">
         <Title headingLevel="h2">Immutability Policies</Title>
-        {(hasPolicies || isAddingNew) && !isReadOnlySuperUser && (
+        {(hasPolicies || isAddingNew) && !isReadOnly && (
           <Button
             variant="primary"
             onClick={handleAddNew}
@@ -266,7 +266,7 @@ export default function ImmutabilityPolicies(props: ImmutabilityPoliciesProps) {
           </EmptyStateBody>
           <EmptyStateFooter>
             <EmptyStateActions>
-              {!isReadOnlySuperUser && (
+              {!isReadOnly && (
                 <Button
                   variant="primary"
                   onClick={handleAddNew}
@@ -347,7 +347,7 @@ export default function ImmutabilityPolicies(props: ImmutabilityPoliciesProps) {
                         uuid={policy.uuid}
                         onEdit={setEditingPolicyUuid}
                         onDelete={onDelete}
-                        isReadOnlySuperUser={isReadOnlySuperUser}
+                        isReadOnly={isReadOnly}
                       />
                     )}
                   </Td>

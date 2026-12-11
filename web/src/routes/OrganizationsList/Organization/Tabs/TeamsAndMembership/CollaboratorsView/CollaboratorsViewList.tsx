@@ -15,7 +15,7 @@ import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import CollaboratorsDeleteModal from './CollaboratorsDeleteModal';
 import Conditional from 'src/components/empty/Conditional';
 import {usePaginatedSortableTable} from '../../../../../../hooks/usePaginatedSortableTable';
-import {useSuperuserPermissions} from 'src/hooks/UseSuperuserPermissions';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export const collaboratorViewColumnNames = {
   username: 'User name',
@@ -25,7 +25,7 @@ export const collaboratorViewColumnNames = {
 export default function CollaboratorsViewList(
   props: CollaboratorsViewListProps,
 ) {
-  const {isReadOnlySuperUser} = useSuperuserPermissions();
+  const isReadOnly = useNamespaceReadOnly(props.organizationName);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
   const {collaborators, loading, error, search, setSearch} =
@@ -100,6 +100,7 @@ export default function CollaboratorsViewList(
     <>
       <PageSection hasBodyWrapper={false}>
         <CollaboratorsViewToolbar
+          orgName={props.organizationName}
           selectedMembers={selectedCollaborators}
           deSelectAll={() => setSelectedCollaborators([])}
           allItems={filteredCollaborators}
@@ -153,7 +154,7 @@ export default function CollaboratorsViewList(
                   Direct permissions on {collaborator.repositories?.length}{' '}
                   repositories under this organization
                 </Td>
-                {!isReadOnlySuperUser && (
+                {!isReadOnly && (
                   <Td>
                     <Button
                       icon={<TrashIcon />}

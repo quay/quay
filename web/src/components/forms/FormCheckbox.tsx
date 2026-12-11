@@ -9,6 +9,7 @@ interface FormCheckboxProps<T extends FieldValues> {
   fieldId?: string;
   description?: string;
   isStack?: boolean;
+  isDisabled?: boolean;
   'data-testid'?: string;
   customOnChange?: (
     checked: boolean,
@@ -23,6 +24,7 @@ export function FormCheckbox<T extends FieldValues>({
   fieldId,
   description,
   isStack = true,
+  isDisabled,
   'data-testid': dataTestId,
   customOnChange,
 }: FormCheckboxProps<T>) {
@@ -37,6 +39,7 @@ export function FormCheckbox<T extends FieldValues>({
             id={fieldId || name}
             description={description}
             isChecked={value}
+            isDisabled={isDisabled}
             onChange={(_event, checked) => {
               if (customOnChange) {
                 customOnChange(checked, onChange);

@@ -1,15 +1,14 @@
 import {render, screen} from 'src/test-utils';
 import DefaultPermissionsToolbar from './DefaultPermissionsToolbar';
 
-const mockUseSuperuserPermissions = vi.hoisted(() =>
-  vi.fn(() => ({isReadOnlySuperUser: false})),
-);
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
 
-vi.mock('src/hooks/UseSuperuserPermissions', () => ({
-  useSuperuserPermissions: mockUseSuperuserPermissions,
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
 }));
 
 const defaultProps = {
+  orgName: 'myorg',
   selectedItems: [],
   deSelectAll: vi.fn(),
   allItems: [],
@@ -29,7 +28,7 @@ const defaultProps = {
 describe('DefaultPermissionsToolbar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+    mockUseNamespaceReadOnly.mockReturnValue(false);
   });
 
   it('shows create button for non-readonly user', () => {
@@ -40,7 +39,7 @@ describe('DefaultPermissionsToolbar', () => {
   });
 
   it('hides create button for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     render(<DefaultPermissionsToolbar {...defaultProps} />);
     expect(
       screen.queryByTestId('create-default-permissions-btn'),
@@ -48,7 +47,7 @@ describe('DefaultPermissionsToolbar', () => {
   });
 
   it('hides bulk delete for readonly superuser', () => {
-    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: true});
+    mockUseNamespaceReadOnly.mockReturnValue(true);
     render(
       <DefaultPermissionsToolbar
         {...defaultProps}
