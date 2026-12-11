@@ -580,22 +580,29 @@ def _db_from_url(
         db_kwargs["stale_timeout"] = db_kwargs.get("stale_timeout", None)
         db_kwargs["max_connections"] = db_kwargs.get("max_connections", None)
         logger.info(
-            "Connection pooling enabled for %s; stale timeout: %s; max connection count: %s, tcp user timeout: %s, "
-            "keepalive idle probe timeout: %s, keepalive probe interval: %s, "
-            "keepalive probe count before connection is is dropped: %s",
+            "Connection pooling enabled for %s; stale timeout: %s; max connection count: %s",
             parsed_url.drivername,
             db_kwargs["stale_timeout"],
             db_kwargs["max_connections"],
-            db_kwargs["tcp_user_timeout"],
-            db_kwargs["keepalives_idle"],
-            db_kwargs["keepalives_interval"],
-            db_kwargs["keepalives_count"],
         )
+
     else:
         logger.info("Connection pooling disabled for %s", parsed_url.drivername)
         db_kwargs.pop("stale_timeout", None)
         db_kwargs.pop("timeout", None)
         db_kwargs.pop("max_connections", None)
+
+    if parsed_url.drivername.startswith("postgresql"):
+        logger.info(
+            "PostgreSQL connection settings for %s: tcp_user_timeout=%sms, "
+            "keepalives_idle=%ss, keepalives_interval=%ss, keepalives_count=%s, prepare_threshold=%s",
+            db_kwargs.get("host"),
+            db_kwargs["tcp_user_timeout"],
+            db_kwargs["keepalives_idle"],
+            db_kwargs["keepalives_interval"],
+            db_kwargs["keepalives_count"],
+            db_kwargs.get("prepare_threshold", None),
+        )
 
     for key, value in _EXTRA_ARGS.get(parsed_url.drivername, {}).items():
         if key not in db_kwargs:
