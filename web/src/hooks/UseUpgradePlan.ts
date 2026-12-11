@@ -30,6 +30,7 @@ export function useUpgradePlan(namespace: string, isOrg: boolean) {
   const {
     data: plans,
     isLoading: loadingPlans,
+    isPlaceholderData: plansArePlaceholder,
     error: errorFetchingPlans,
   } = useQuery(['plans'], () => fetchPlans(), {
     placeholderData: [],
@@ -52,7 +53,9 @@ export function useUpgradePlan(namespace: string, isOrg: boolean) {
   let maxPrivateCountReached = false;
   if (privateAllowed?.privateAllowed || privateAllowed?.privateCount == null) {
     planRequired = null;
-  } else {
+  } else if (plans && !plansArePlaceholder) {
+    // Only evaluate against the real catalog. `plans` is undefined when the
+    // request failed, and the [] placeholder would wrongly report a full quota.
     planRequired = plans
       .filter((p) => !p.deprecated)
       .filter((p) => (isOrg ? isOrgPlan(p) : true))
@@ -127,6 +130,7 @@ export function useUpgradePlan(namespace: string, isOrg: boolean) {
     error: currentPlanError,
     isLoading: currentPlanIsLoading,
     isPlaceholderData: currentPlanIsPlaceholderData,
+    isFetchedAfterMount: currentPlanIsFetchedAfterMount,
   } = useQuery(['organization', isOrg ? namespace : null, 'plan'], () => {
     return fetchSubscription(isOrg ? namespace : null);
   });
@@ -135,6 +139,11 @@ export function useUpgradePlan(namespace: string, isOrg: boolean) {
     currentPlan,
     currentPlanError,
     currentPlanIsLoading: currentPlanIsLoading || currentPlanIsPlaceholderData,
+    currentPlanIsFetchedAfterMount,
+    plans: plans ?? [],
+    // The catalog is only trustworthy once real data has replaced the [] placeholder.
+    plansLoading: loadingPlans || plansArePlaceholder,
+    plansError: errorFetchingPlans,
     privateAllowed: privateAllowed?.privateAllowed || 0,
     privateCount: privateAllowed?.privateCount || 0,
     upgrade: upgrade,

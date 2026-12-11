@@ -1,6 +1,6 @@
 import {Banner, Flex, FlexItem, Page} from '@patternfly/react-core';
 
-import {Navigate, Outlet, Route, Routes} from 'react-router-dom';
+import {Navigate, Outlet, Route, Routes, useLocation} from 'react-router-dom';
 import {RecoilRoot} from 'recoil';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 
@@ -19,11 +19,15 @@ import axios from 'axios';
 import axiosIns from 'src/libs/axios';
 import {LoadingPage} from 'src/components/LoadingPage';
 import SystemStatusBanner from 'src/components/SystemStatusBanner';
-import {UIProvider} from 'src/contexts/UIContext';
+import {UIProvider, useUI} from 'src/contexts/UIContext';
+import {pluginBillingRoutes} from './BillingRoutes';
 
 // Lazy load route components for better performance
 const OrganizationsList = lazy(
   () => import('./OrganizationsList/OrganizationsList'),
+);
+const CreateOrganization = lazy(
+  () => import('./OrganizationsList/CreateOrganization'),
 );
 const Organization = lazy(
   () => import('./OrganizationsList/Organization/Organization'),
@@ -34,13 +38,15 @@ const RepositoriesList = lazy(
 );
 const ManageMembersList = lazy(
   () =>
-    import(
-      './OrganizationsList/Organization/Tabs/TeamsAndMembership/TeamsView/ManageMembers/ManageMembersList'
-    ),
+    import('./OrganizationsList/Organization/Tabs/TeamsAndMembership/TeamsView/ManageMembers/ManageMembersList'),
 );
 const OverviewList = lazy(() => import('./OverviewList/OverviewList'));
 
 const NavigationRoutes = [
+  {
+    path: NavigationPath.createOrganization,
+    Component: <CreateOrganization />,
+  },
   {
     path: NavigationPath.overviewList,
     Component: <OverviewList />,
@@ -49,6 +55,7 @@ const NavigationRoutes = [
     path: NavigationPath.organizationsList,
     Component: <OrganizationsList />,
   },
+  ...pluginBillingRoutes,
   {
     path: NavigationPath.organizationDetail,
     Component: <Organization />,
@@ -66,6 +73,23 @@ const NavigationRoutes = [
     Component: <ManageMembersList />,
   },
 ];
+
+/**
+ * Drops stored alerts whenever the route changes, as StandaloneMain does.
+ *
+ * This has to live in the shell, not in a route wrapper: moving between two
+ * organizations keeps the same wrapper mounted, and mutation callbacks can add
+ * an alert after the user has already left (so it is stored with no renderer
+ * and would otherwise appear on the next page that has one).
+ */
+function ClearAlertsOnNavigation() {
+  const {clearAllAlerts} = useUI();
+  const {pathname} = useLocation();
+  useEffect(() => {
+    clearAllAlerts();
+  }, [pathname, clearAllAlerts]);
+  return null;
+}
 
 function PluginMain() {
   const chrome = useChrome();
@@ -143,6 +167,7 @@ function PluginMain() {
           setModalOpen={setConfirmUserModalOpen}
         />
       )}
+      <ClearAlertsOnNavigation />
       {user?.prompts && user.prompts.includes('confirm_username') ? (
         <NewUserEmptyPage setCreateUserModalOpen={setConfirmUserModalOpen} />
       ) : (

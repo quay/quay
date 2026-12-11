@@ -19,9 +19,10 @@ export function useQuayConfigWithLoading() {
     data: config,
     isLoading,
     error,
+    refetch,
   } = useQuery(['config'], fetchQuayConfig, {
     staleTime: Infinity,
   });
 
-  return {config, isLoading, error};
+  return {config, isLoading, error, refetch};
 }

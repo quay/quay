@@ -4,6 +4,7 @@ import RepositoryDetails from 'src/routes/RepositoryDetails/RepositoryDetails';
 import RepositoriesList from './RepositoriesList/RepositoriesList';
 import TagDetails from 'src/routes/TagDetails/TagDetails';
 import OverviewList from './OverviewList/OverviewList';
+import {getRoutePrefix} from 'src/libs/routePrefix';
 
 const organizationNameBreadcrumb = (match) => {
   return <span>{match.params.organizationName}</span>;
@@ -41,6 +42,8 @@ export enum NavigationPath {
   home = '/',
   overviewList = '/overview',
   organizationsList = '/organization',
+  createOrganization = '/organizations/new',
+  fakeCheckout = '/fake-checkout',
   repositoriesList = '/repository',
   search = '/search',
 
@@ -71,6 +74,14 @@ export enum NavigationPath {
 
   // Team Member
   teamMember = '/organization/:organizationName/teams/:teamName',
+
+  // Invoice list
+  invoiceList = '/organization/:organizationName/invoices',
+
+  subscriptionList = '/organization/:organizationName/subscriptions',
+
+  // Plan selection page
+  organizationPlans = '/organization/:organizationName/plans',
 
   // Build trigger setup
   setupBuildTrigger = '/repository/:organizationName/:repositoryName/trigger/:triggerUuid',
@@ -149,15 +160,10 @@ function domainRoute(currentRoute, definedRoute) {
    * This function returns prefix + route.
    Eg:If quay is hosted on https://stage.foo.redhat.com:1337/settings/quay/organization,
    window.location.pathname here is `/settings/quay/organization`,
-   the regex removes everything after organization and returns /settings/quay.
+   getRoutePrefix removes everything after organization and returns /settings/quay.
    So, the function returns /settings/quay/<route> .
    ***/
-  return (
-    currentRoute.replace(
-      /\/(overview|organization|repository|signin)(?=\/|$).*/,
-      '',
-    ) + definedRoute
-  );
+  return getRoutePrefix(currentRoute) + definedRoute;
 }
 
 export const getNavigationRoutes = () => {
