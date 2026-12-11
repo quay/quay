@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import random
+import time
 from collections import namedtuple
 from contextlib import contextmanager
 from typing import Any, Type, TypeVar
@@ -26,6 +27,27 @@ class ReadOnlyModeException(Exception):
 
 
 _FORCE_MASTER_COUNTER_ATTRIBUTE = "_force_master_nesting"
+
+# rate limiting interval for replica warnings (in seconds)
+_FAILOVER_WARNING_INTERVAL = 60.0
+# label -> [last_logged_monotonic, suppressed_count]
+_failover_warning_state: dict[str, list] = {}
+
+
+def _should_warn(label):
+    """
+    Checks if we should rate limit warnings on the read replica. Allows one warning per
+    replica per interval and counts the failures suppressed in-between.
+    """
+    now = time.monotonic()
+    state = _failover_warning_state.setdefault(label, [float("-inf"), 0])
+    if now - state[0] >= _FAILOVER_WARNING_INTERVAL:
+        supressed = state[1]
+        state[0], state[1] = now, 0
+        return True, supressed
+
+    state[1] += 1
+    return False, 0
 
 
 @contextmanager
@@ -63,20 +85,46 @@ class AutomaticFailoverWrapper(object):
 
         return getattr(self, attribute)
 
-    def execute(self, query, commit=SENTINEL, **context_options):
+    def execute(self, query, **context_options):
         ctx = self.get_sql_context(**context_options)
         sql, params = ctx.sql(query).query()
-        return self.execute_sql(sql, params, commit=commit)
+        return self.execute_sql(sql, params)
 
-    def execute_sql(self, sql, params=None, commit=SENTINEL):
+    def execute_sql(self, sql, params=None):
         try:
-            return self._primary_db.execute_sql(sql, params, commit)
-        except OperationalError:
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("Using read replica %s for query: %.200s", self._replica_label(), sql)
+            return self._primary_db.execute_sql(sql, params)
+        except OperationalError as ex:
             if self._fallback_db is not None:
+                label = self._replica_label()
+                warn, suppressed = _should_warn(label)
+                if warn:
+                    original = getattr(ex, "orig", None) or ex
+                    diag = getattr(original, "diag", None)
+                    logger.warning(
+                        "Read replica %s failed (%s, sqlstate=%s, reason=%s), retrying query on the "
+                        "primary (%d similar failures suppressed in the last %ds): %.200s",
+                        label,
+                        type(original).__name__,
+                        getattr(original, "sqlstate", None),
+                        getattr(diag, "message_primary", None),
+                        suppressed,
+                        int(_FAILOVER_WARNING_INTERVAL),
+                        sql,
+                    )
+                else:
+                    logger.debug(
+                        "Read replica %s failed, retrying query on the primary: %.200s", label, sql
+                    )
                 try:
-                    return self._fallback_db.execute_sql(sql, params, commit)
+                    return self._fallback_db.execute_sql(sql, params)
                 except OperationalError:
                     raise
+
+    def _replica_label(self):
+        params = getattr(self._primary_db, "connect_params", None) or {}
+        return "%s:%s" % (params.get("host"), params.get("port"))
 
 
 class ReadReplicaSupportedModel(Model):
