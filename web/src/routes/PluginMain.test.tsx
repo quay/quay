@@ -1,7 +1,11 @@
-import {render, screen} from '@testing-library/react';
+import {act, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import PluginMainRoot from './PluginMain';
+
+// Lets a test settle an alert after the page that started it has unmounted, as
+// a hook-level mutation callback does.
+const pending = vi.hoisted(() => ({settle: null as null | (() => void)}));
 
 vi.mock('@redhat-cloud-services/frontend-components/useChrome', () => ({
   default: () => ({
@@ -54,11 +58,23 @@ vi.mock('./OverviewList/OverviewList', () => ({
   default: () => <div>overview-list</div>,
 }));
 
-vi.mock('./OrganizationsList/Organization/Tabs/Settings/InvoiceList', () => ({
-  InvoiceList: ({organizationName}: {organizationName: string}) => (
-    <div>invoice-list:{organizationName}</div>
-  ),
-}));
+// The invoices page renders no <Alerts /> of its own.
+vi.mock(
+  './OrganizationsList/Organization/Tabs/Settings/InvoiceList',
+  async () => {
+    const {Link} = await import('react-router-dom');
+    return {
+      InvoiceList: ({organizationName}: {organizationName: string}) => (
+        <div>
+          <div>invoice-list:{organizationName}</div>
+          <Link to={`/organization/${organizationName}/plans`}>
+            invoices-to-plans
+          </Link>
+        </div>
+      ),
+    };
+  },
+);
 // Like the real SubscriptionList, this stub renders no <Alerts /> of its own: it
 // only adds an alert to the shared UI state, as OrgSubscriptionModal does.
 vi.mock(
@@ -82,8 +98,28 @@ vi.mock(
             >
               attach
             </button>
+            <button
+              onClick={() =>
+                new Promise<void>((resolve) => {
+                  pending.settle = resolve;
+                }).then(() =>
+                  addAlert({
+                    variant: AlertVariant.Failure,
+                    title: 'Late subscription failure',
+                  }),
+                )
+              }
+            >
+              start slow request
+            </button>
             <Link to={`/organization/${organizationName}/plans`}>
               go-to-plans
+            </Link>
+            <Link to="/organization/other-org/subscriptions">
+              go-to-other-org
+            </Link>
+            <Link to={`/organization/${organizationName}/invoices`}>
+              go-to-invoices
             </Link>
           </div>
         );
@@ -142,6 +178,46 @@ describe('PluginMain billing routes', () => {
     expect(await screen.findByText('change-plan:my-org')).toBeInTheDocument();
     expect(
       screen.queryByText('Successfully attached subscription'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('does not show one organization’s subscription alert on another organization', async () => {
+    // Moving between organizations keeps the same route mounted, so cleanup on
+    // unmount alone would never run.
+    renderAt('/organization/my-org/subscriptions');
+    await userEvent.click(await screen.findByRole('button', {name: 'attach'}));
+    expect(
+      await screen.findAllByText('Successfully attached subscription'),
+    ).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('link', {name: 'go-to-other-org'}));
+    expect(
+      await screen.findByText('subscription-list:other-org'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('Successfully attached subscription'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('does not surface an alert that settles after leaving on a later page', async () => {
+    // Hook-level mutation callbacks run after the component has unmounted. An
+    // alert that lands while the user is on a page with no renderer must not
+    // reappear on the next page that has one.
+    renderAt('/organization/my-org/subscriptions');
+    await userEvent.click(
+      await screen.findByRole('button', {name: 'start slow request'}),
+    );
+    await userEvent.click(screen.getByRole('link', {name: 'go-to-invoices'}));
+    expect(await screen.findByText('invoice-list:my-org')).toBeInTheDocument();
+
+    await act(async () => pending.settle?.());
+
+    await userEvent.click(
+      screen.getByRole('link', {name: 'invoices-to-plans'}),
+    );
+    expect(await screen.findByText('change-plan:my-org')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Late subscription failure'),
     ).not.toBeInTheDocument();
   });
 

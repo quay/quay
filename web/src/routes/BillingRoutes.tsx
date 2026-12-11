@@ -1,6 +1,4 @@
-import {useEffect} from 'react';
 import {useParams} from 'react-router-dom';
-import {useUI} from 'src/contexts/UIContext';
 import Alerts from './Alerts';
 import {NavigationPath} from './NavigationPath';
 import {InvoiceList} from './OrganizationsList/Organization/Tabs/Settings/InvoiceList';
@@ -29,13 +27,12 @@ function ChangePlanRoute() {
  *
  * Render exactly one here, scoped to this page (the standalone shell already
  * renders a global one, and pages such as Plan information render their own, so
- * a shell-level renderer would show every alert twice). Alerts are cleared when
- * leaving, because the plugin does not clear them on navigation and a stale
- * confirmation would otherwise reappear on those other pages.
+ * a shell-level renderer would show every alert twice). Stale alerts are
+ * dropped by the plugin shell on every route change (ClearAlertsOnNavigation in
+ * PluginMain), which also covers moving between organizations on this route and
+ * alerts that settle after the user has left.
  */
 function PluginSubscriptionListRoute() {
-  const {clearAllAlerts} = useUI();
-  useEffect(() => clearAllAlerts, [clearAllAlerts]);
   return (
     <>
       <Alerts />
