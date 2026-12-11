@@ -76,7 +76,7 @@ class TestObservablePooledDatabase:
         Verifies that _connect raises an exception if the max number of retries has been
         reached. This happens when the pool is permanently exhausted.
         """
-        db = _TestPooledDB("::memory::")
+        db = _TestPooledDB(":memory:")
 
         with patch.object(
             PooledSqliteDatabase, "_connect", side_effect=MaxConnectionsExceeded("Pool exhausted")

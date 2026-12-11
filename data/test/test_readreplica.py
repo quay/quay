@@ -7,7 +7,11 @@ import pytest
 from peewee import OperationalError
 
 from data.database import User, configure, db_disallow_replica_use, read_only_config
-from data.readreplica import AutomaticFailoverWrapper, ReadOnlyModeException
+from data.readreplica import (
+    AutomaticFailoverWrapper,
+    ReadOnlyModeException,
+    _failover_warning_state,
+)
 from test.fixtures import *
 from test.testconfig import FakeTransaction
 
@@ -132,6 +136,16 @@ class _FakePGError(Exception):
 
 
 class TestAutomaticFailoverWrapperLogging:
+    @pytest.fixture(autouse=True)
+    def _reset_failover_throttle(self):
+        _failover_warning_state.clear()
+        yield
+        _failover_warning_state.clear()
+
+    @staticmethod
+    def _warnings(caplog):
+        return [r for r in caplog.records if r.levelno == logging.WARNING]
+
     def _wrapper(self, replica_error=None):
         replica = MagicMock()
         replica.connect_params = {"host": "replica.test", "port": 5001}
@@ -207,3 +221,65 @@ class TestAutomaticFailoverWrapperLogging:
 
         assert "secret@example.com" not in caplog.text
         assert all(r.exc_info is None for r in caplog.records)
+
+    def test_repeated_failures_within_interval_warn_once(self, caplog):
+        """
+        Verifies that only the first failure within an interval is logged.
+        """
+        wrapper, _, primary = self._wrapper(OperationalError("replica down"))
+
+        with caplog.at_level(logging.DEBUG, logger="data.readreplica"):
+            for _ in range(5):
+                wrapper.execute_sql("SELECT 1", None)
+
+        assert len(self._warnings(caplog)) == 1
+        suppressed = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.DEBUG and "failed, retrying query" in r.getMessage()
+        ]
+
+        assert len(suppressed) == 4
+        # every query still fell back to primary, suppressed or not
+        assert primary.execute_sql.call_count == 5
+
+    def test_next_warning_reports_suppressed_count(self, caplog):
+        """
+        Verifies that the next warning contains the number of suppressed errors.
+        """
+        wrapper, _, primary = self._wrapper(OperationalError("replica down"))
+
+        with caplog.at_level(logging.DEBUG, logger="data.readreplica"):
+            # 1 warning + 2 suppressed calls
+            for _ in range(3):
+                wrapper.execute_sql("SELECT 1", None)
+
+            # pretend the interval has passed since last warning
+            _failover_warning_state["replica.test:5001"][0] -= 61
+
+            # exceute another SQL call
+            wrapper.execute_sql("SELECT 1", None)
+
+        warnings = self._warnings(caplog)
+        assert len(warnings) == 2
+        assert "0 similar failures suppressed" in warnings[0].getMessage()
+        assert "2 similar failures suppressed" in warnings[1].getMessage()
+
+    def test_throttle_is_per_replica(self, caplog):
+        """
+        Asserts that throttling is done per defined replica, if there is more than one.
+        """
+        first, _, _ = self._wrapper(OperationalError("replica down"))
+        second, second_replica, _ = self._wrapper(OperationalError("replica down"))
+        second_replica.connect_params = {"host": "other.test", "port": 5002}
+
+        with caplog.at_level(logging.DEBUG, logger="data.readreplica"):
+            first.execute_sql("SELECT 1", None)
+            second.execute_sql("SELECT 1", None)
+            first.execute_sql("SELECT 1", None)  # <--- should be suppressed
+
+        # verify that first replica is suppressed
+        messages = [r.getMessage() for r in self._warnings(caplog)]
+        assert len(messages) == 2
+        assert any("replica.test:5001" in m for m in messages)
+        assert any("other.test:5002" in m for m in messages)
