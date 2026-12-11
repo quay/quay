@@ -11,7 +11,7 @@ make unit-test
 ## Registry tests (run in CI automatically)
 
 Quay has two sets of registry tests (current and legacy), which simulate Docker clients by executing
-REST operations against a spanwed Quay.
+REST operations against a spawned Quay.
 
 ```sh
 make registry-test
