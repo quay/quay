@@ -307,7 +307,7 @@ flit-core==4.2.0 \
     #   idna
     #   packaging
     #   pathspec
-    #   pypdf
+    #   pypdf==7.1.1
 greenlet==3.1.1 \
     --hash=sha256:0153404a4bb921f0ff1abeb5ce8a5131da56b953eda6e14b88dc6bbc04d2049e \
     --hash=sha256:03a088b9de532cbfe2ba2034b2b85e82df37874681e8c470d6fb2f8c04d7e4b7 \
