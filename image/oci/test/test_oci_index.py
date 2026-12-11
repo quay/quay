@@ -1,11 +1,18 @@
 import json
+import re
 
 import pytest
 
 from image.docker.schema2 import DOCKER_SCHEMA2_MANIFEST_CONTENT_TYPE
 from image.docker.schema2.list import DockerSchema2ManifestList
 from image.docker.schema2.manifest import DockerSchema2Manifest
-from image.oci.index import MalformedIndex, OCIIndex, OCIIndexBuilder
+from image.oci.index import (
+    OCI_IMAGE_INDEX_CONTENT_TYPE,
+    OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+    MalformedIndex,
+    OCIIndex,
+    OCIIndexBuilder,
+)
 from image.oci.manifest import OCIManifest
 from image.oci.test.testdata import (
     OCI_IMAGE_INDEX_MANIFEST,
@@ -15,6 +22,7 @@ from image.oci.test.testdata import (
     OCI_IMAGE_INDEX_MANIFEST_WITHOUT_AMD,
     OCI_IMAGE_WITH_ARTIFACT_TYPES_AND_ANNOTATIONS,
 )
+from image.shared.interfaces import ContentRetriever
 from image.shared.schemas import parse_manifest_from_bytes
 from image.shared.schemautil import ContentRetrieverForTesting
 from util.bytes import Bytes
@@ -250,3 +258,51 @@ def test_index_all_missing_platform_returns_none():
     index = OCIIndex(Bytes.for_string_or_unicode(OCI_IMAGE_INDEX_MANIFEST_ALL_MISSING_PLATFORM))
     assert index.is_manifest_list
     assert index.amd64_linux_manifest_digest is None
+
+
+class _RetrieverThatMustNotBeCalled(ContentRetriever):
+    def get_manifest_bytes_with_digest(self, digest):
+        pytest.fail(f"manifest {digest} must not be loaded")
+
+    def get_blob_bytes_with_digest(self, digest):
+        pytest.fail(f"blob {digest} must not be loaded")
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [("manifests", "manifests[0]"), ("subject", "subject")],
+)
+def test_validate_rejects_non_string_descriptor_annotations(location, expected):
+    """
+    Same test as for OCI image manifests, except this is for OCI indexes.
+    """
+    manifest_dict = {
+        "schemaVersion": 2,
+        "mediaType": OCI_IMAGE_INDEX_CONTENT_TYPE,
+        "manifests": [
+            {
+                "mediaType": OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+                "digest": "sha256:" + "f" * 64,
+                "size": 100,
+                "platform": {
+                    "architecture": "amd64",
+                    "os": "linux",
+                },
+            },
+        ],
+        "subject": {
+            "mediaType": OCI_IMAGE_MANIFEST_CONTENT_TYPE,
+            "digest": "sha256:" + "1" * 64,
+            "size": 200,
+        },
+    }
+
+    descriptor = (
+        manifest_dict["manifests"][0] if location == "manifests" else manifest_dict[location]
+    )
+    descriptor["annotations"] = {"x": 123}
+
+    # verify index
+    manifest = OCIIndex(Bytes.for_string_or_unicode(json.dumps(manifest_dict)))
+    with pytest.raises(MalformedIndex, match=rf"{re.escape(expected)} annotation values"):
+        manifest.validate(_RetrieverThatMustNotBeCalled())

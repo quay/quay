@@ -214,7 +214,10 @@ class OCIConfig(object):
         try:
             validate_schema(self._parsed, OCIConfig.METASCHEMA)
         except ValidationError as ve:
-            raise MalformedConfig("config data does not match schema: %s" % ve)
+            location = "/".join(str(p) for p in ve.absolute_path)
+            detail = f"{ve.message} (at {location})" if location else ve.message
+            msg = f"config data does not match schema: {detail}"
+            raise MalformedConfig(msg)
 
     @property
     def digest(self):
@@ -242,7 +245,7 @@ class OCIConfig(object):
         """
         Returns a dictionary of all the labels defined in this configuration.
         """
-        return self._parsed.get("config", {}).get("Labels", {}) or {}
+        return (self._parsed.get("config") or {}).get("Labels") or {}
 
     @property
     def has_empty_layer(self):

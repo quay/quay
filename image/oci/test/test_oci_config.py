@@ -155,3 +155,20 @@ def test_artifact_registratioon():
 def test_empty_config():
     with does_not_raise(MalformedConfig):
         OCIConfig(Bytes.for_string_or_unicode("{}"))
+
+
+def test_labels_with_null_config():
+    """
+    Verifies that we don't parse labels that have a null value.
+    """
+    config_json = json.dumps(
+        {
+            "architecture": "amd64",
+            "os": "linux",
+            "rootfs": {"type": "layers", "diff_ids": []},
+            "config": None,
+        },
+    )
+
+    config = OCIConfig(Bytes.for_string_or_unicode(config_json))
+    assert config.labels == {}
