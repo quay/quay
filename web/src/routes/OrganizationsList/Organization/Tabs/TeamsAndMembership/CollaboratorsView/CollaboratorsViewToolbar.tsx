@@ -12,10 +12,13 @@ import {SearchInput} from 'src/components/toolbar/SearchInput';
 import {SearchState} from 'src/components/toolbar/SearchTypes';
 import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import {IMembers} from 'src/resources/MembersResource';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export default function CollaboratorsViewToolbar(
   props: CollaboratorsViewToolbarProps,
 ) {
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
+
   const handleSearchChange = (searchState) => {
     props.setSearch(searchState);
     props.setPage(1);
@@ -45,14 +48,16 @@ export default function CollaboratorsViewToolbar(
             />
           </FlexItem>
         </Flex>
-        <ToolbarItem>
-          <Button
-            onClick={() => props.handleModalToggle()}
-            data-testid="create-new-team-button"
-          >
-            Create new team
-          </Button>
-        </ToolbarItem>
+        {!isReadOnly && (
+          <ToolbarItem>
+            <Button
+              onClick={() => props.handleModalToggle()}
+              data-testid="create-new-team-button"
+            >
+              Create new team
+            </Button>
+          </ToolbarItem>
+        )}
         <ToolbarPagination
           itemsList={props.allItems}
           perPage={props.perPage}
@@ -66,6 +71,7 @@ export default function CollaboratorsViewToolbar(
 }
 
 interface CollaboratorsViewToolbarProps {
+  orgName: string;
   selectedMembers: IMembers[];
   deSelectAll: () => void;
   allItems: IMembers[];

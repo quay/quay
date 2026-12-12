@@ -54,6 +54,7 @@ import Conditional from 'src/components/empty/Conditional';
 import {useQuayConfig} from 'src/hooks/UseQuayConfig';
 import {useOrganization} from 'src/hooks/UseOrganization';
 import {useTeamSync, useRemoveTeamSync} from 'src/hooks/UseTeamSync';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 import DirectoryTeamSyncModal from 'src/components/modals/DirectoryTeamSyncModal';
 import {ConfirmationModal} from 'src/components/modals/ConfirmationModal';
 import {usePaginatedSortableTable} from '../../../../../../../hooks/usePaginatedSortableTable';
@@ -101,6 +102,7 @@ interface IMemberInfo {
 
 export default function ManageMembersList(props: ManageMembersListProps) {
   const {organizationName, teamName} = useParams();
+  const isReadOnly = useNamespaceReadOnly(organizationName);
   const config = useQuayConfig();
   const {organization} = useOrganization(organizationName);
 
@@ -397,9 +399,7 @@ export default function ManageMembersList(props: ManageMembersListProps) {
             {teamName}
           </Title>
         </FlexItem>
-        <Conditional
-          if={config?.registry_state !== 'readonly' && organization.is_admin}
-        >
+        <Conditional if={organization.is_admin && !isReadOnly}>
           <Tooltip content={<div>Edit team description</div>}>
             <Button
               variant={'plain'}
@@ -475,7 +475,7 @@ export default function ManageMembersList(props: ManageMembersListProps) {
 
   const fetchSyncBtn = () => {
     const result = [];
-    if (displaySyncDirectory) {
+    if (displaySyncDirectory && !isReadOnly) {
       result.push(
         <Button
           variant="link"
@@ -488,7 +488,7 @@ export default function ManageMembersList(props: ManageMembersListProps) {
         </Button>,
       );
     }
-    if (pageInReadOnlyMode && teamCanSync) {
+    if (pageInReadOnlyMode && teamCanSync && !isReadOnly) {
       result.push(
         <Button
           onClick={() => setRemoveTeamSyncModalOpen(!isRemoveTeamSyncModalOpen)}
@@ -609,11 +609,7 @@ export default function ManageMembersList(props: ManageMembersListProps) {
           body="Either no team members exist yet or you may not have permission to view any."
           button={
             <Conditional
-              if={
-                config?.registry_state !== 'readonly' &&
-                organization.is_admin &&
-                !pageInReadOnlyMode
-              }
+              if={organization.is_admin && !isReadOnly && !pageInReadOnlyMode}
             >
               <Button
                 variant="primary"
@@ -659,7 +655,7 @@ export default function ManageMembersList(props: ManageMembersListProps) {
           setSearch={setSearch}
           searchOptions={[manageMemberColumnNames.teamMember]}
           setDrawerContent={props.setDrawerContent}
-          isReadOnly={config?.registry_state === 'readonly'}
+          isReadOnly={isReadOnly}
           isAdmin={organization.is_admin}
           displaySyncDirectory={displaySyncDirectory}
           isDirectoryTeamSyncModalOpen={isDirectoryTeamSyncModalOpen}
@@ -721,8 +717,8 @@ export default function ManageMembersList(props: ManageMembersListProps) {
                   </Td>
                   <Conditional
                     if={
-                      config?.registry_state !== 'readonly' &&
                       organization.is_admin &&
+                      !isReadOnly &&
                       displayDeleteIcon(getAccountTypeForMember(teamMember))
                     }
                   >

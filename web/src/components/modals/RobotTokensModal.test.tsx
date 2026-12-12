@@ -105,6 +105,19 @@ describe('RobotTokensModal', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('allows an auditor to inspect a foreign robot without offering static token rotation', () => {
+    userMocks.user = {
+      username: 'auditor',
+      global_readonly_super_user: true,
+      organizations: [],
+    };
+    render(<RobotTokensModal namespace="otherorg" name="otherorg+builder" />);
+    expect(screen.getByRole('tab', {name: 'Robot Account'})).toBeVisible();
+    expect(
+      screen.queryByRole('button', {name: 'Regenerate token now'}),
+    ).not.toBeInTheDocument();
+  });
+
   it('passes management permission only to a namespace manager or configured full-access superuser', () => {
     userMocks.user = {
       username: 'readonly',

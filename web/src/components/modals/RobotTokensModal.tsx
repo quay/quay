@@ -69,8 +69,11 @@ export default function RobotTokensModal(props: RobotTokensModalProps) {
     );
   const canModifyAsFullAccessSuperuser =
     canModifyAsSuperuser && config?.features?.SUPERUSERS_FULL_ACCESS === true;
-  const canManageRobotAPITokens =
-    !isLoadingUser && (isNamespaceManager || canModifyAsFullAccessSuperuser);
+  const canManageRobotCredentials =
+    !!config &&
+    config.registry_state !== 'readonly' &&
+    !isLoadingUser &&
+    (isNamespaceManager || canModifyAsFullAccessSuperuser);
   const [secretScopeSelected, setSecretScopeSelected] = useState<string>(
     domain + '/' + props.namespace,
   );
@@ -255,22 +258,26 @@ export default function RobotTokensModal(props: RobotTokensModalProps) {
               </ClipboardCopy>
             </Content>
             <br />
-            <Alert
-              title={
-                robotAPITokensEnabled
-                  ? "Regenerating replaces only this robot's static push/pull token. Robot API tokens remain valid and must be revoked separately. Previously issued registry sessions may remain valid until they expire."
-                  : "Regenerating replaces this robot's static push/pull token. Previously issued registry sessions may remain valid until they expire."
-              }
-              variant="warning"
-              isPlain
-              isInline
-            />
-            <Button
-              variant="secondary"
-              onClick={() => onClickRegenerateRobotToken()}
-            >
-              Regenerate token now
-            </Button>
+            {canManageRobotCredentials && (
+              <>
+                <Alert
+                  title={
+                    robotAPITokensEnabled
+                      ? "Regenerating replaces only this robot's static push/pull token. Robot API tokens remain valid and must be revoked separately. Previously issued registry sessions may remain valid until they expire."
+                      : "Regenerating replaces this robot's static push/pull token. Previously issued registry sessions may remain valid until they expire."
+                  }
+                  variant="warning"
+                  isPlain
+                  isInline
+                />
+                <Button
+                  variant="secondary"
+                  onClick={() => onClickRegenerateRobotToken()}
+                >
+                  Regenerate token now
+                </Button>
+              </>
+            )}
           </>
         </Tab>
         {robotAPITokensEnabled && (
@@ -293,7 +300,7 @@ export default function RobotTokensModal(props: RobotTokensModalProps) {
                 namespace={props.namespace}
                 robotName={props.name}
                 isUserOrganization={isUserOrganization}
-                canManageRobotAPITokens={canManageRobotAPITokens}
+                canManageRobotAPITokens={canManageRobotCredentials}
               />
             )}
           </Tab>

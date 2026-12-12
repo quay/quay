@@ -1,6 +1,14 @@
 import {render, screen, waitFor} from 'src/test-utils';
 import ImmutabilityPolicies from './ImmutabilityPolicies';
 import {fetchProxyCacheConfig} from 'src/resources/ProxyCacheResource';
+import type {ImmutabilityPolicy} from 'src/resources/ImmutabilityPolicyResource';
+
+const mockPolicies = vi.hoisted(() => ({current: [] as ImmutabilityPolicy[]}));
+const mockUseNamespaceReadOnly = vi.hoisted(() => vi.fn(() => false));
+
+vi.mock('src/hooks/UseNamespaceReadOnly', () => ({
+  useNamespaceReadOnly: mockUseNamespaceReadOnly,
+}));
 
 const mockUseQuayConfig = vi.hoisted(() => vi.fn());
 
@@ -28,13 +36,18 @@ vi.mock('src/hooks/UseNamespaceImmutabilityPolicies', () => ({
     error: null,
     isSuccess: true,
     isLoading: false,
-    nsPolicies: [],
+    nsPolicies: mockPolicies.current,
     dataUpdatedAt: 0,
   }),
   useCreateNamespaceImmutabilityPolicy: () => ({createPolicy: vi.fn()}),
   useUpdateNamespaceImmutabilityPolicy: () => ({updatePolicy: vi.fn()}),
   useDeleteNamespaceImmutabilityPolicy: () => ({deletePolicy: vi.fn()}),
 }));
+
+beforeEach(() => {
+  mockPolicies.current = [];
+  mockUseNamespaceReadOnly.mockReturnValue(false);
+});
 
 function setProxyCacheFeature(enabled: boolean) {
   mockUseQuayConfig.mockReturnValue({features: {PROXY_CACHE: enabled}});
@@ -87,4 +100,40 @@ describe('ImmutabilityPolicies proxy cache guard', () => {
       expect(screen.getByTestId('add-immutability-policy-btn')).toBeDisabled(),
     );
   });
+});
+
+describe('ImmutabilityPolicies readonly superuser guards', () => {
+  beforeEach(() => {
+    setProxyCacheFeature(false);
+  });
+
+  it('shows Add Policy to a writable user in the empty state', () => {
+    render(<ImmutabilityPolicies org="myorg" />);
+    expect(screen.getByText('Add Policy')).toBeInTheDocument();
+  });
+
+  it('hides Add Policy from a readonly superuser in the empty state', () => {
+    mockUseNamespaceReadOnly.mockReturnValue(true);
+    render(<ImmutabilityPolicies org="myorg" />);
+    expect(screen.queryByText('Add Policy')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])(
+    'guards write actions with an existing policy when readonly is %s',
+    async (isReadOnly) => {
+      mockUseNamespaceReadOnly.mockReturnValue(isReadOnly);
+      mockPolicies.current = [
+        {uuid: '1', tagPattern: 'latest', tagPatternMatches: true},
+      ];
+      render(<ImmutabilityPolicies org="myorg" />);
+      await screen.findByText('latest');
+      for (const name of ['Add Policy', 'Edit policy', 'Delete policy']) {
+        if (isReadOnly) {
+          expect(screen.queryByRole('button', {name})).not.toBeInTheDocument();
+        } else {
+          expect(screen.getByRole('button', {name})).toBeInTheDocument();
+        }
+      }
+    },
+  );
 });

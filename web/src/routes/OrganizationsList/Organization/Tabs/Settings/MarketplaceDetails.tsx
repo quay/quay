@@ -14,6 +14,7 @@ import {useMarketplaceSubscriptions} from 'src/hooks/UseMarketplaceSubscriptions
 
 type MarketplaceDetailsProps = {
   organizationName: string;
+  isReadOnly: boolean;
   updateTotalPrivate: (total: number) => void;
 };
 
@@ -109,6 +110,7 @@ export default function MarketplaceDetails(props: MarketplaceDetailsProps) {
         <FlexItem>
           <Button
             id="attach-subscription-button"
+            isDisabled={props.isReadOnly}
             variant="primary"
             onClick={() => {
               handleModalToggle('attach');
@@ -120,6 +122,7 @@ export default function MarketplaceDetails(props: MarketplaceDetailsProps) {
         <FlexItem>
           <Button
             id="remove-subscription-button"
+            isDisabled={props.isReadOnly}
             variant="secondary"
             onClick={() => {
               handleModalToggle('remove');

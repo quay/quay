@@ -12,6 +12,9 @@ import {
   useDeleteOAuthApplication,
   useUpdateOAuthApplication,
 } from './UseOAuthApplications';
+import {AxiosError} from 'axios';
+import {useOAuthApplicationForm} from './UseOAuthApplicationForm';
+import {ResourceError} from 'src/resources/ErrorHandling';
 import ErrorBoundary from 'src/components/errors/ErrorBoundary';
 import type {IOAuthApplicationToken} from 'src/resources/OAuthApplicationTypes';
 import {
@@ -312,6 +315,40 @@ describe('UseOAuthApplications', () => {
   });
 
   describe('useCreateOAuthApplication', () => {
+    it('shows the API error when an application creation request is rejected', async () => {
+      const error = new AxiosError('Request failed with status code 401');
+      error.response = {
+        status: 401,
+        data: {error_message: 'Organization admin permission is required'},
+      } as typeof error.response;
+      vi.mocked(createOAuthApplication).mockRejectedValueOnce(
+        new ResourceError(
+          'Failed to create OAuth application:',
+          'example',
+          error,
+        ),
+      );
+      const addAlert = vi.fn();
+      const {result} = renderHook(
+        () => useOAuthApplicationForm('myorg', addAlert, vi.fn()),
+        {wrapper},
+      );
+      await act(async () =>
+        result.current.onSubmit({
+          ...result.current.formValues,
+          name: 'example',
+        }),
+      );
+      await waitFor(() =>
+        expect(addAlert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'Error creating application',
+            message: 'Organization admin permission is required',
+          }),
+        ),
+      );
+    });
+
     it('calls createOAuthApplication and fires onSuccess', async () => {
       vi.mocked(createOAuthApplication).mockResolvedValueOnce(undefined);
       const onSuccess = vi.fn();

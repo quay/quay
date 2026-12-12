@@ -1,4 +1,5 @@
 import {render, screen} from 'src/test-utils';
+import {useCurrentUser} from 'src/hooks/UseCurrentUser';
 import {BillingInformation} from './BillingInformation';
 import {fetchMarketplaceSubscriptions} from 'src/resources/BillingResource';
 
@@ -60,12 +61,30 @@ vi.mock('src/resources/BillingResource', () => ({
 describe('BillingInformation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useCurrentUser).mockReset();
+  });
+
+  it('keeps invoice settings read-only in another organization', () => {
+    const current = vi.mocked(useCurrentUser).getMockImplementation()();
+    vi.mocked(useCurrentUser).mockReturnValue({
+      ...current,
+      user: {
+        ...current.user,
+        global_readonly_super_user: true,
+        organizations: [],
+      },
+    });
+    render(<BillingInformation organizationName="testorg" />);
+    expect(screen.getByTestId('billing-receipts-checkbox')).toBeDisabled();
+    expect(screen.getByTestId('billing-invoice-email')).toBeDisabled();
+    expect(screen.getByTestId('billing-save-button')).toBeDisabled();
   });
 
   it('renders when billing is enabled and marketplace is disabled', () => {
     render(<BillingInformation organizationName="testorg" />);
 
     expect(screen.getByTestId('billing-invoice-email')).toBeVisible();
+    expect(screen.getByTestId('billing-receipts-checkbox')).toBeEnabled();
     expect(fetchMarketplaceSubscriptions).not.toHaveBeenCalled();
   });
 });

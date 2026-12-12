@@ -17,10 +17,13 @@ import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import {IDefaultPermission} from 'src/hooks/UseDefaultPermissions';
 import {TrashIcon} from '@patternfly/react-icons';
 import {OrganizationDrawerContentType} from 'src/routes/OrganizationsList/Organization/Organization';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export default function DefaultPermissionsToolbar(
   props: DefaultPermissionsToolbarProps,
 ) {
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
+
   const handleSearchChange = (searchState) => {
     props.setSearch(searchState);
     props.setPage(1);
@@ -52,31 +55,35 @@ export default function DefaultPermissionsToolbar(
               />
             </FlexItem>
           </Flex>
-          <Button
-            onClick={() =>
-              props.setDrawerContent(
-                OrganizationDrawerContentType.CreatePermissionSpecificUser,
-              )
-            }
-            data-testid="create-default-permissions-btn"
-          >
-            Create default permission
-          </Button>
-          <Conditional if={props.selectedItems?.length !== 0}>
-            <ToolbarItem>
-              <Button
-                style={{paddingBottom: '0px'}}
-                icon={
-                  <Icon size="lg">
-                    <TrashIcon />
-                  </Icon>
-                }
-                variant="plain"
-                onClick={props.handleBulkDeleteModalToggle}
-                data-testid="default-perm-bulk-delete-icon"
-              />
-            </ToolbarItem>
-          </Conditional>
+          {!isReadOnly && (
+            <Button
+              onClick={() =>
+                props.setDrawerContent(
+                  OrganizationDrawerContentType.CreatePermissionSpecificUser,
+                )
+              }
+              data-testid="create-default-permissions-btn"
+            >
+              Create default permission
+            </Button>
+          )}
+          {!isReadOnly && (
+            <Conditional if={props.selectedItems?.length !== 0}>
+              <ToolbarItem>
+                <Button
+                  style={{paddingBottom: '0px'}}
+                  icon={
+                    <Icon size="lg">
+                      <TrashIcon />
+                    </Icon>
+                  }
+                  variant="plain"
+                  onClick={props.handleBulkDeleteModalToggle}
+                  data-testid="default-perm-bulk-delete-icon"
+                />
+              </ToolbarItem>
+            </Conditional>
+          )}
           <ToolbarPagination
             itemsList={props.allItems}
             perPage={props.perPage}
@@ -102,6 +109,7 @@ export default function DefaultPermissionsToolbar(
 }
 
 interface DefaultPermissionsToolbarProps {
+  orgName: string;
   selectedItems: IDefaultPermission[];
   deSelectAll: () => void;
   allItems: IDefaultPermission[];

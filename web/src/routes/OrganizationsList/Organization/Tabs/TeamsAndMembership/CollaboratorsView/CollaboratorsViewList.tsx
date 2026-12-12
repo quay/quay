@@ -15,6 +15,7 @@ import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import CollaboratorsDeleteModal from './CollaboratorsDeleteModal';
 import Conditional from 'src/components/empty/Conditional';
 import {usePaginatedSortableTable} from '../../../../../../hooks/usePaginatedSortableTable';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export const collaboratorViewColumnNames = {
   username: 'User name',
@@ -24,6 +25,7 @@ export const collaboratorViewColumnNames = {
 export default function CollaboratorsViewList(
   props: CollaboratorsViewListProps,
 ) {
+  const isReadOnly = useNamespaceReadOnly(props.organizationName);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
   const {collaborators, loading, error, search, setSearch} =
@@ -98,6 +100,7 @@ export default function CollaboratorsViewList(
     <>
       <PageSection hasBodyWrapper={false}>
         <CollaboratorsViewToolbar
+          orgName={props.organizationName}
           selectedMembers={selectedCollaborators}
           deSelectAll={() => setSelectedCollaborators([])}
           allItems={filteredCollaborators}
@@ -151,17 +154,19 @@ export default function CollaboratorsViewList(
                   Direct permissions on {collaborator.repositories?.length}{' '}
                   repositories under this organization
                 </Td>
-                <Td>
-                  <Button
-                    icon={<TrashIcon />}
-                    variant="plain"
-                    onClick={() => {
-                      setCollaboratorToBeDeleted(collaborator);
-                      setIsDeleteModalOpen(true);
-                    }}
-                    data-testid={`${collaborator.name}-del-icon`}
-                  />
-                </Td>
+                {!isReadOnly && (
+                  <Td>
+                    <Button
+                      icon={<TrashIcon />}
+                      variant="plain"
+                      onClick={() => {
+                        setCollaboratorToBeDeleted(collaborator);
+                        setIsDeleteModalOpen(true);
+                      }}
+                      data-testid={`${collaborator.name}-del-icon`}
+                    />
+                  </Td>
+                )}
               </Tr>
             ))}
           </Tbody>
