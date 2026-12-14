@@ -2021,6 +2021,12 @@ CONFIG_SCHEMA = {
             "description": "Nginx read timeout for manifests endpoints used by pulls and pushes",
             "x-example": "5m",
         },
+        "MANIFESTS_ENDPOINT_MAX_BODY_SIZE": {
+            "type": "string",
+            "pattern": "^[0-9]+(K|M|G)$",
+            "description": "Nginx client_max_body_size for the manifests endpoints. Cosign signature manifests grow as signatures are added and can exceed nginx's 1 MiB default, causing 413 responses on push. Defaults to 1M when not set; raise to 2M to allow larger signature manifests.",
+            "x-example": "2M",
+        },
         "DEFAULT_NGINX_KEEPALIVE_TIMEOUT": {
             "type": "integer",
             "minimum": 0,

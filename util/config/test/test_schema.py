@@ -323,6 +323,19 @@ class TestNginxTimeoutSchema:
             validate(value, schema)
 
 
+class TestManifestsEndpointMaxBodySizeSchema:
+    @pytest.mark.parametrize("value", ["1K", "2M", "4M", "20G"])
+    def test_accepts_nginx_size_values(self, value):
+        schema = CONFIG_SCHEMA["properties"]["MANIFESTS_ENDPOINT_MAX_BODY_SIZE"]
+        validate(value, schema)
+
+    @pytest.mark.parametrize("value", ["2MB", "2m", "1.5M", "M", "", 2, True])
+    def test_rejects_invalid_values(self, value):
+        schema = CONFIG_SCHEMA["properties"]["MANIFESTS_ENDPOINT_MAX_BODY_SIZE"]
+        with pytest.raises(ValidationError):
+            validate(value, schema)
+
+
 @pytest.mark.parametrize("value", [True, False])
 def test_sha512_digests_flag_accepts_booleans(value):
     schema = CONFIG_SCHEMA["properties"]["FEATURE_SHA512_DIGESTS"]

@@ -120,6 +120,7 @@ def generate_server_config(config):
     maximum_layer_size = config.get("MAXIMUM_LAYER_SIZE", "20G")
     enable_rate_limits = config.get("FEATURE_RATE_LIMITS", False)
     manifests_endpoint_read_timeout = config.get("MANIFESTS_ENDPOINT_READ_TIMEOUT", None)
+    manifests_endpoint_max_body_size = config.get("MANIFESTS_ENDPOINT_MAX_BODY_SIZE", "1M") or "1M"
     blob_upload_client_body_timeout = config.get("BLOB_UPLOAD_CLIENT_BODY_TIMEOUT", None)
     blob_upload_lingering_close = config.get("BLOB_UPLOAD_LINGERING_CLOSE", None)
     blob_upload_lingering_time = config.get("BLOB_UPLOAD_LINGERING_TIME", None)
@@ -144,6 +145,7 @@ def generate_server_config(config):
         enable_rate_limits=enable_rate_limits,
         static_dir=STATIC_DIR,
         manifests_endpoint_read_timeout=manifests_endpoint_read_timeout,
+        manifests_endpoint_max_body_size=manifests_endpoint_max_body_size,
         blob_upload_client_body_timeout=blob_upload_client_body_timeout,
         blob_upload_lingering_close=blob_upload_lingering_close,
         blob_upload_lingering_time=blob_upload_lingering_time,
