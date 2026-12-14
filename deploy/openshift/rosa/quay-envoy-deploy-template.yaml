@@ -7,22 +7,6 @@ objects:
 - apiVersion: v1
   kind: Service
   metadata:
-    name: quay-envoy-svc
-    labels:
-      app: quay-envoy
-  spec:
-    type: NodePort
-    externalTrafficPolicy: Cluster
-    ports:
-    - name: https
-      protocol: TCP
-      port: 8443
-      targetPort: 8443
-    selector:
-      app: quay-envoy
-- apiVersion: v1
-  kind: Service
-  metadata:
     name: quay-envoy-metrics
     labels:
       app: quay-envoy
