@@ -887,6 +887,9 @@ class DefaultConfig(ImmutableConfig):
 
     FEATURE_REFERRERS_API = True
 
+    # Feature Flag: Gates sha512 digest support for manifests and blobs.
+    FEATURE_SHA512_DIGESTS = False
+
     # The set of hostnames disallowed from webhooks, beyond localhost (which will
     # not work due to running inside a container).
     WEBHOOK_HOSTNAME_BLACKLIST: Optional[List[str]] = []

@@ -77,11 +77,22 @@
     "webpack-cli": "3.3.9"
   },
   "overrides": {
-    "cross-spawn": "^6.0.6",
+    "cross-spawn": "^6.0.8",
     "qs": ">=6.16.0",
     "form-data": "^2.5.6",
     "js-yaml": "^3.15.0",
     "brace-expansion": "^1.1.20",
-    "browserslist": ">=4.28.7"
+    "browserslist": ">=4.28.7",
+    "follow-redirects": ">=1.16.1",
+    "body-parser": ">=1.20.9",
+    "engine.io": {
+      "ws": "8.23.0"
+    },
+    "socket.io-adapter": {
+      "ws": "8.23.0"
+    },
+    "webpack-bundle-analyzer": {
+      "ws": "6.2.7"
+    }
   }
 }
