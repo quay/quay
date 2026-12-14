@@ -11,7 +11,11 @@ from data.model.user import get_robot_and_metadata, get_user
 from endpoints.test.shared import conduct_call, gen_basic_auth
 from features import FeatureNameValue
 from test.fixtures import *
-from util.security.registry_jwt import CLAIM_TUF_ROOTS, decode_bearer_token
+from util.security.registry_jwt import (
+    CLAIM_TUF_ROOTS,
+    decode_bearer_token,
+    generate_bearer_token,
+)
 
 
 def get_robot_password(username):
@@ -432,6 +436,34 @@ def test_generate_registry_jwt(
         assert (
             model.repository.get_repository("devtable", "visibility").visibility.name == visibility
         )
+
+
+def test_robot_with_expired_jwt_password_returns_401(app, client):
+    # A robot JWT that expired an hour ago, supplied as the robot's password.
+    robot_username = "devtable+dtrobot"
+    expired_token = generate_bearer_token(
+        original_app.config["SERVER_HOSTNAME"],
+        robot_username,
+        {},
+        [],
+        -3600,
+        instance_keys,
+    )
+
+    response = conduct_call(
+        client,
+        "v2.generate_registry_jwt",
+        url_for,
+        "GET",
+        {
+            "service": original_app.config["SERVER_HOSTNAME"],
+            "scope": "repository:devtable/simple:pull",
+        },
+        {},
+        401,
+        headers={"Authorization": gen_basic_auth(robot_username, expired_token)},
+    )
+    assert response.json["errors"][0]["code"] == "UNAUTHORIZED"
 
 
 @pytest.mark.parametrize("extended", [False, True])

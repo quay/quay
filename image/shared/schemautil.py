@@ -140,3 +140,11 @@ class LazyManifestLoader(object):
             Bytes.for_string_or_unicode(manifest_bytes),
             validate=False,
         )
+
+
+def non_string_value_keys(mapping):
+    """
+    Returns the sorted keys of 'mapping' whose values are not strings. Labels and annotation
+    values must be strings per the OCI spec.
+    """
+    return sorted(key for key, value in (mapping or {}).items() if not isinstance(value, str))

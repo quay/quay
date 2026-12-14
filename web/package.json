@@ -150,7 +150,8 @@
     "ws": ">=8.23.0",
     "websocket-driver": ">=0.8.2",
     "webpack-dev-middleware": ">=7.4.6 <8.0.0",
-    "hast-util-raw": ">=9.2.1"
+    "hast-util-raw": ">=9.2.1",
+    "domutils": ">=4.1.0"
   },
   "pnpm": {
     "overrides": {
@@ -179,7 +180,8 @@
       "ws": ">=8.23.0",
       "websocket-driver": ">=0.8.2",
       "webpack-dev-middleware": ">=7.4.6 <8.0.0",
-      "hast-util-raw": ">=9.2.1"
+      "hast-util-raw": ">=9.2.1",
+      "domutils": ">=4.1.0"
     }
   }
 }
