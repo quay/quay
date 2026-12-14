@@ -1,5 +1,6 @@
 import os
 import os.path
+import re
 
 import jinja2
 import yaml
@@ -8,6 +9,11 @@ QUAYPATH = os.getenv("QUAYPATH", ".")
 QUAYDIR = os.getenv("QUAYDIR", "/")
 QUAYCONF_DIR = os.getenv("QUAYCONF", os.path.join(QUAYDIR, QUAYPATH, "conf"))
 STATIC_DIR = os.path.join(QUAYDIR, "static")
+
+MANIFESTS_MAX_BODY_SIZE_DEFAULT = "1M"
+# Manifests are validated and processed before storage, so keep a hard upper
+# bound well below a size that could be abused for denial of service.
+MANIFESTS_MAX_BODY_SIZE_PATTERN = re.compile(r"^[1-4]M$")
 
 SSL_PROTOCOL_DEFAULTS = ["TLSv1.2", "TLSv1.3"]
 SSL_CIPHER_DEFAULTS = [
@@ -120,7 +126,11 @@ def generate_server_config(config):
     maximum_layer_size = config.get("MAXIMUM_LAYER_SIZE", "20G")
     enable_rate_limits = config.get("FEATURE_RATE_LIMITS", False)
     manifests_endpoint_read_timeout = config.get("MANIFESTS_ENDPOINT_READ_TIMEOUT", None)
-    manifests_endpoint_max_body_size = config.get("MANIFESTS_ENDPOINT_MAX_BODY_SIZE", "1M") or "1M"
+    manifests_endpoint_max_body_size = str(
+        config.get("MANIFESTS_ENDPOINT_MAX_BODY_SIZE", MANIFESTS_MAX_BODY_SIZE_DEFAULT) or ""
+    ).strip()
+    if not MANIFESTS_MAX_BODY_SIZE_PATTERN.match(manifests_endpoint_max_body_size):
+        manifests_endpoint_max_body_size = MANIFESTS_MAX_BODY_SIZE_DEFAULT
     blob_upload_client_body_timeout = config.get("BLOB_UPLOAD_CLIENT_BODY_TIMEOUT", None)
     blob_upload_lingering_close = config.get("BLOB_UPLOAD_LINGERING_CLOSE", None)
     blob_upload_lingering_time = config.get("BLOB_UPLOAD_LINGERING_TIME", None)

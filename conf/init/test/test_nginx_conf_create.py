@@ -129,7 +129,7 @@ class TestManifestsEndpointMaxBodySize:
     def test_renders_default_1m(self):
         assert "client_max_body_size 1M;" in _manifests_location(render_server_base_conf())
 
-    @pytest.mark.parametrize("value", ["1M", "4M", "20G"])
+    @pytest.mark.parametrize("value", ["1M", "2M", "4M"])
     def test_renders_configured_value(self, value):
         rendered = render_server_base_conf(manifests_endpoint_max_body_size=value)
         assert f"client_max_body_size {value};" in _manifests_location(rendered)
@@ -156,9 +156,16 @@ class TestManifestsEndpointMaxBodySizeConfig:
 
     def test_uses_configured_value(self, tmp_path, monkeypatch):
         rendered = render_server_base_conf_from_config(
-            tmp_path, monkeypatch, {"MANIFESTS_ENDPOINT_MAX_BODY_SIZE": "5M"}
+            tmp_path, monkeypatch, {"MANIFESTS_ENDPOINT_MAX_BODY_SIZE": "4M"}
         )
-        assert "client_max_body_size 5M;" in _manifests_location(rendered)
+        assert "client_max_body_size 4M;" in _manifests_location(rendered)
+
+    @pytest.mark.parametrize("value", ["5M", "6M", "10M", "20G", "512K", "abc", "2"])
+    def test_invalid_or_oversized_value_falls_back_to_1m(self, tmp_path, monkeypatch, value):
+        rendered = render_server_base_conf_from_config(
+            tmp_path, monkeypatch, {"MANIFESTS_ENDPOINT_MAX_BODY_SIZE": value}
+        )
+        assert "client_max_body_size 1M;" in _manifests_location(rendered)
 
     def test_empty_value_falls_back_to_default(self, tmp_path, monkeypatch):
         rendered = render_server_base_conf_from_config(
