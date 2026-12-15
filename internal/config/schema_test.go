@@ -257,6 +257,7 @@ var knownUnmapped = map[string]bool{
 	"FRESH_LOGIN_TIMEOUT":                            true,
 	"GLOBAL_READONLY_SUPER_USERS":                    true,
 	"IGNORE_UNKNOWN_MEDIATYPES":                      true,
+	"MANIFESTS_ENDPOINT_MAX_BODY_SIZE":               true,
 	"MANIFESTS_ENDPOINT_READ_TIMEOUT":                true,
 	"NGINX_KEEPALIVE_TIMEOUT":                        true,
 	"NON_RATE_LIMITED_NAMESPACES":                    true,
