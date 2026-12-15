@@ -334,6 +334,10 @@ location ~ /v2/([^/]+)\/[^/]+/manifests/ {
 
     proxy_http_version 1.1;
 
+    # Cosign signature manifests grow as signatures are added, and nginx's default
+    # 1 MiB limit rejects them with a 413 once they exceed it.
+    client_max_body_size {{ manifests_endpoint_max_body_size }};
+
     proxy_pass   http://registry_app_server;
 
     set $namespace $1;

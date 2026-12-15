@@ -23,6 +23,7 @@ def render_server_base_conf(**kwargs):
         maximum_layer_size="20G",
         enable_rate_limits=False,
         manifests_endpoint_read_timeout=None,
+        manifests_endpoint_max_body_size="1M",
         blob_upload_client_body_timeout=None,
         blob_upload_lingering_close=None,
         blob_upload_lingering_time=None,
@@ -112,6 +113,65 @@ class TestErrorPageDirective:
         assert "patternfly" not in re.search(
             r"location = /502\.html \{([^}]*)}", rendered, re.DOTALL
         ).group(1)
+
+
+def _manifests_location(rendered):
+    match = re.search(
+        r"location ~ /v2/[^{]*manifests/ \{(.*?)\n\}",
+        rendered,
+        re.DOTALL,
+    )
+    assert match is not None, "manifests location block not found in rendered config"
+    return match.group(1)
+
+
+class TestManifestsEndpointMaxBodySize:
+    def test_renders_default_1m(self):
+        assert "client_max_body_size 1M;" in _manifests_location(render_server_base_conf())
+
+    @pytest.mark.parametrize("value", ["1M", "2M", "4M"])
+    def test_renders_configured_value(self, value):
+        rendered = render_server_base_conf(manifests_endpoint_max_body_size=value)
+        assert f"client_max_body_size {value};" in _manifests_location(rendered)
+
+
+def render_server_base_conf_from_config(tmp_path, monkeypatch, config):
+    os.mkdir(tmp_path / "nginx")
+    shutil.copy(
+        os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "../../nginx/server-base.conf.jnj",
+        ),
+        tmp_path / "nginx",
+    )
+    monkeypatch.setattr(nginx_conf_create, "QUAYCONF_DIR", str(tmp_path))
+    nginx_conf_create.generate_server_config(config)
+    return (tmp_path / "nginx/server-base.conf").read_text()
+
+
+class TestManifestsEndpointMaxBodySizeConfig:
+    def test_defaults_to_1m(self, tmp_path, monkeypatch):
+        rendered = render_server_base_conf_from_config(tmp_path, monkeypatch, {})
+        assert "client_max_body_size 1M;" in _manifests_location(rendered)
+
+    def test_uses_configured_value(self, tmp_path, monkeypatch):
+        rendered = render_server_base_conf_from_config(
+            tmp_path, monkeypatch, {"MANIFESTS_ENDPOINT_MAX_BODY_SIZE": "4M"}
+        )
+        assert "client_max_body_size 4M;" in _manifests_location(rendered)
+
+    @pytest.mark.parametrize("value", ["5M", "6M", "10M", "20G", "512K", "abc", "2"])
+    def test_invalid_or_oversized_value_falls_back_to_1m(self, tmp_path, monkeypatch, value):
+        rendered = render_server_base_conf_from_config(
+            tmp_path, monkeypatch, {"MANIFESTS_ENDPOINT_MAX_BODY_SIZE": value}
+        )
+        assert "client_max_body_size 1M;" in _manifests_location(rendered)
+
+    def test_empty_value_falls_back_to_default(self, tmp_path, monkeypatch):
+        rendered = render_server_base_conf_from_config(
+            tmp_path, monkeypatch, {"MANIFESTS_ENDPOINT_MAX_BODY_SIZE": ""}
+        )
+        assert "client_max_body_size 1M;" in _manifests_location(rendered)
 
 
 def _blob_location(rendered):
