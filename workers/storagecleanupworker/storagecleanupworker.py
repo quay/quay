@@ -143,6 +143,11 @@ class StorageCleanupWorker(Worker):
             )
             return
 
+        # Without a directory, the cleanup would go through the whole registry storage.
+        if not (EXPORT_LOGS_STORAGE_PATH or "").strip("/. "):
+            logger.error("EXPORT_ACTION_LOGS_STORAGE_PATH is empty, skipping exported logs cleanup")
+            return
+
         logger.debug("Performing cleanup of stale exported logs")
 
         try:

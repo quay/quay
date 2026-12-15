@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 import os.path
+import re
 import string
 import sys
 from collections import namedtuple
@@ -23,7 +24,7 @@ from uuid import uuid4
 from cachetools.func import lru_cache
 from swiftclient.client import ClientException, Connection, ReadableToIterable
 
-from storage.basestorage import _EXPORTED_LOG_FILENAME_RE, BaseStorage
+from storage.basestorage import _EXPORTED_LOG_FILENAME_RE, _UUID_RE, BaseStorage
 from util.registry import filelike
 from util.registry.generatorfile import GeneratorFile
 
@@ -577,11 +578,18 @@ class SwiftStorage(BaseStorage):
             return
 
         container_name, _, prefix_path = object_manifest.partition("/")
-        if container_name != self._swift_container or not prefix_path:
+        # Everything under the prefix gets deleted, so only accept what complete_chunked_upload writes.
+        segments_root = self._normalize_path(_SEGMENT_DIRECTORY) + "/"
+        upload_id = prefix_path.removeprefix(segments_root)
+        if (
+            container_name != self._swift_container
+            or not prefix_path.startswith(segments_root)
+            or not re.fullmatch(_UUID_RE, upload_id)
+        ):
             raise ClientException("Unexpected manifest %s on %s" % (object_manifest, object_name))
 
         _, segments = self._get_connection().get_container(
-            self._swift_container, prefix=prefix_path, full_listing=True
+            self._swift_container, prefix=prefix_path + "/", full_listing=True
         )
         for segment in segments:
             try:
