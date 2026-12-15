@@ -1,4 +1,5 @@
 import hashlib
+import io
 import logging
 import os
 import tempfile
@@ -353,3 +354,38 @@ def test_cleanup_of_expired_logs_gracefully_handles_errors(tmpdir):
     logging.debug("FILE LIST AFTER DELETION: %s", files)
     assert len(files) == 1
     assert files[0].endswith(keys[2])
+
+
+def test_chunked_upload_appends_chunks_with_zero_offset(tmpdir):
+    """
+    Verifies that sequential chunks passing offset 0 (e.g. log exports) don't overwrite each other,
+    and that an empty last chunk keeps the content.
+    """
+    storage_engine = FakeLocalStorage(str(tmpdir))
+    upload_id, metadata = storage_engine.initiate_chunked_upload()
+
+    for chunk in (b"first,", b"second,", b"third", b""):
+        written, metadata, error = storage_engine.stream_upload_chunk(
+            upload_id, 0, -1, io.BytesIO(chunk), metadata
+        )
+        assert error is None
+        assert written == len(chunk)
+
+    storage_engine.complete_chunked_upload(upload_id, "final", metadata)
+    assert storage_engine.get_content("final") == b"first,second,third"
+
+
+def test_chunked_upload_without_committed_size_appends(tmpdir):
+    """
+    Verifies that uploads started before the committed size was tracked can be continued.
+    """
+    storage_engine = FakeLocalStorage(str(tmpdir))
+    upload_id, metadata = storage_engine.initiate_chunked_upload()
+    storage_engine.stream_upload_chunk(upload_id, 0, -1, io.BytesIO(b"abc"), metadata)
+
+    _, metadata, error = storage_engine.stream_upload_chunk(
+        upload_id, 3, -1, io.BytesIO(b"def"), {}
+    )
+    assert error is None
+    storage_engine.complete_chunked_upload(upload_id, "final", metadata)
+    assert storage_engine.get_content("final") == b"abcdef"
