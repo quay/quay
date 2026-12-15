@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import logging
 import os
 import uuid
+from collections import namedtuple
 from datetime import datetime, timedelta
 from io import BytesIO
 
@@ -28,6 +30,7 @@ from data.database import (
 )
 from data.model import QuotaExceededException, namespacequota
 from data.model.blob import store_blob_record_and_temp_link
+from data.model.oci.manifest import connect_blobs, create_manifest
 from data.model.oci.retriever import RepositoryContentRetriever
 from data.model.storage import get_layer_path
 from data.registry_model.blobuploader import BlobUploadSettings, upload_blob
@@ -1697,3 +1700,89 @@ def test_referrers_cache_artifact_type_isolation(initialized_db, registry_model)
         test_cache, repository_ref, created_a
     )
     assert len(unfiltered_again) == 1
+
+
+# PROJQUAY-14954: manifests stored before validation ran ahead of the commit may carry
+# an invalid config. These must stay usable
+NON_IMAGE_CONFIG = {
+    "schemaVersion": "v1",
+    "kind": "fbc-example",
+    "entries": ["a", "b"],
+}
+
+StoredLayer = namedtuple("StoredLayer", ["blob", "digest", "content"])
+
+
+def _store_without_validation(repository_ref, config, layer_count=5):
+    """
+    Helper that stores malformed config layers without validation.
+    """
+    config_json = json.dumps(config)
+    config_blob, config_digest = _populate_blob_with_content(config_json, "devtable", "simple")
+
+    layers = []
+
+    # build 5 different layers for blobs filled with random data
+    for index in range(layer_count):
+        content = f"layer {index}\n"
+        blob, digest = _populate_blob_with_content(content, "devtable", "simple")
+        layers.append(StoredLayer(blob, digest, content))
+
+    builder = OCIManifestBuilder()
+    builder.set_config_digest(config_digest, len(config_json.encode("utf-8")))
+
+    # add all layers to the manifest
+    for layer in layers:
+        builder.add_layer(layer.digest, len(layer.content.encode("utf-8")))
+
+    manifest = builder.build()
+    manifest_row = create_manifest(repository_ref.id, manifest)
+    assert manifest_row is not None
+
+    # connect all layers to the manifest
+    blob_ids = {config_blob.id} | {layer.blob.id for layer in layers}
+    connect_blobs(manifest_row, blob_ids, repository_ref.id)
+
+    return manifest, [layer.digest for layer in layers]
+
+
+def test_list_manifest_layers_for_stored_manifest_with_invalid_config(registry_model):
+    """
+    Verifies that listing of a manifest with a broken config layer still produces all manifest
+    layers as expected.
+    """
+    repository_ref = registry_model.lookup_repository("devtable", "simple")
+    manifest, layer_digests = _store_without_validation(repository_ref, NON_IMAGE_CONFIG)
+
+    stored = registry_model.lookup_manifest_by_digest(
+        repository_ref, manifest.digest, allow_dead=True
+    )
+
+    # try to read layers
+    layers = registry_model.list_manifest_layers(stored, storage)
+
+    # the ui still shows manifest's layers, built from layers[] like an artifact's.
+    assert layers is not None
+    assert [layer.layer_info.blob_digest for layer in layers] == layer_digests
+
+
+def test_index_referencing_stored_manifest_with_invalid_config_is_accepted(registry_model, caplog):
+    """
+    Verifies that a stored manifest with an invalid config can be properly referenced as a child
+    manifest in an OCI image index.
+    """
+    repository_ref = registry_model.lookup_repository("devtable", "simple")
+    child, _ = _store_without_validation(repository_ref, NON_IMAGE_CONFIG)
+
+    index_builder = OCIIndexBuilder()
+    index_builder.add_manifest(child, "amd64", "linux")
+    index = index_builder.build()
+
+    with caplog.at_level(logging.WARNING, logger="data.model.oci.manifest"):
+        created, tag = registry_model.create_manifest_and_retarget_tag(
+            repository_ref, index, "index", storage, raise_on_error=True
+        )
+
+    assert created is not None
+    assert tag is not None
+    assert f"Could not load labels for child manifest `{child.digest}`" in caplog.text
