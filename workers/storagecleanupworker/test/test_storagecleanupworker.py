@@ -15,6 +15,7 @@ from storage import DistributedStorage, LocalStorage, StorageContext
 from test.fixtures import *
 from workers.storagecleanupworker.models_pre_oci import pre_oci_model as model
 from workers.storagecleanupworker.storagecleanupworker import (
+    EXPORTED_LOGS_DELETION_DATE_THRESHOLD,
     LOCK_TTL,
     MPU_DELETION_DATE_THRESHOLD,
     StorageCleanupWorker,
@@ -263,8 +264,8 @@ def test_end_to_end_export_logs_cleanup(initialized_db, tmpdir):
         payload = os.urandom(1024)
         local_storage.put_content(path=k, content=payload)
 
-    # backdate mtime by 2 hours so cleanup can be tried
-    old_time = time.time() - (2 * 60 * 60)
+    # backdate mtime past the deletion threshold so cleanup can be tried
+    old_time = time.time() - EXPORTED_LOGS_DELETION_DATE_THRESHOLD.total_seconds() - 60
     for k in keys:
         full_path = os.path.join(store_path, k)
         os.utime(full_path, (old_time, old_time))
@@ -289,3 +290,35 @@ def test_end_to_end_export_logs_cleanup(initialized_db, tmpdir):
     # verify that files were removed
     files = [f for f in Path(log_path).rglob("*") if f.is_file()]
     assert len(files) == 0
+
+
+@pytest.mark.parametrize(
+    "issuance_delay, link_age, is_kept",
+    [
+        # the link was issued late and is still valid
+        (timedelta(minutes=6), timedelta(minutes=59), True),
+        (timedelta(minutes=59), timedelta(minutes=59), True),
+        # the link has expired and the grace period is over
+        (timedelta(0), timedelta(minutes=121), False),
+    ],
+)
+def test_exported_log_is_kept_while_its_link_is_valid(
+    issuance_delay, link_age, is_kept, initialized_db, tmpdir
+):
+    """
+    Verifies that a log isn't deleted before its link expires, even if the link was issued
+    some time after the file was written.
+    """
+    local_storage = LocalStorage(StorageContext("local", None, None, None), str(tmpdir))
+    distributed = DistributedStorage({"local": local_storage}, ["local"])
+
+    key = f"{_TEST_LOG_PATH}{uuid.uuid4()}-{uuid.uuid4()}"
+    full_path = local_storage.put_content(key, b"{}")
+    written_at = time.time() - (issuance_delay + link_age).total_seconds()
+    os.utime(full_path, (written_at, written_at))
+
+    with patch("workers.storagecleanupworker.storagecleanupworker.GlobalLock"):
+        with patch("workers.storagecleanupworker.storagecleanupworker.storage", distributed):
+            StorageCleanupWorker()._try_cleanup_exported_logs()
+
+    assert local_storage.exists(key) == is_kept
