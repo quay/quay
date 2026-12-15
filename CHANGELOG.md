@@ -3,10 +3,14 @@
 [Red Hat Customer Portal](https://access.redhat.com/documentation/en-us/red_hat_quay/3.10/html/red_hat_quay_release_notes/index)
 
 
-<a name="v3.10.29"></a>
-## [v3.10.29] - 2026-11-27
+<a name="v3.10.30"></a>
+## [v3.10.30] - 2026-12-15
+### [Redhat-3.10] NO-ISSUE: Chore(Build)
+- [46419e4ab](https://github.com/quay/quay/commit/46419e4ab278d28126f02629d5dca235cbacea57): remove unused RPM lockfile ([#8279](https://github.com/quay/quay/issues/8279))
 ### [Redhat-3.10] NO-ISSUE: Chore(Deps)
 - [18a0c11a9](https://github.com/quay/quay/commit/18a0c11a9d8a31e3826107534eb107b376c1fcbd): refresh RPM lockfile ([#8173](https://github.com/quay/quay/issues/8173))
+### [Redhat-3.10] NO-ISSUE: Fix(Build)
+- [d893af6a2](https://github.com/quay/quay/commit/d893af6a2cf955fb66b7b276e2dcaa9d3c3ee47a): set QUAY_VERSION from ART BUILD_VERSION ([#8267](https://github.com/quay/quay/issues/8267))
 ### [Redhat-3.10] NO-ISSUE: Test(Registry)
 - [4a8839b3b](https://github.com/quay/quay/commit/4a8839b3b69bd1c1b77df0dbe481625224e7db95): import registry app in endpoint security tests ([#8082](https://github.com/quay/quay/issues/8082))
 ### [Redhat-3.10] PROJQUAY-13612: Fix(Cve)
@@ -27,8 +31,20 @@
 - [23ea13344](https://github.com/quay/quay/commit/23ea133446e5a69886572b8911d52f9072fa02b7): bump azure-core to 1.38.0 ([#8104](https://github.com/quay/quay/issues/8104))
 ### [Redhat-3.10] PROJQUAY-14429: Fix(Storage)
 - [792d5441a](https://github.com/quay/quay/commit/792d5441a6af6b022876aae25347f8f0242aa73b): disable default boto checksums for GCS ([#8114](https://github.com/quay/quay/issues/8114))
+### [Redhat-3.10] PROJQUAY-14514: Deps
+- [f7e0c9717](https://github.com/quay/quay/commit/f7e0c971715fe70e31bd296e31e6d33356b87786): golang.org/x/net to v0.60.0 ([#8318](https://github.com/quay/quay/issues/8318))
+### [Redhat-3.10] PROJQUAY-14519: Chore(Changelog)
+- [2bbc60992](https://github.com/quay/quay/commit/2bbc60992b5c4664654df10fe044c5886ab1f67c): prepare v3.10.29 release notes ([#8250](https://github.com/quay/quay/issues/8250))
 ### [Redhat-3.10] PROJQUAY-14594: Fix(Buildtrigger)
 - [16f19a3a2](https://github.com/quay/quay/commit/16f19a3a292a01ef0816e694a6de618ec709f9d0): generate RSA 4096 SSH deploy keys ([#8210](https://github.com/quay/quay/issues/8210))
+### [Redhat-3.10] PROJQUAY-14623: Fix(Cve)
+- [e7b3ea348](https://github.com/quay/quay/commit/e7b3ea348fa2a494103b04873bcc9b4831e85f5b): bump python deps ([#8377](https://github.com/quay/quay/issues/8377))
+### [Redhat-3.10] PROJQUAY-14640: Fix(Cve)
+- [fd09312c1](https://github.com/quay/quay/commit/fd09312c1c804e90bbbc13a628cf9d8eece4dbf8): bump JS dependencies for multiple CVEs ([#8361](https://github.com/quay/quay/issues/8361))
+### [Redhat-3.10] PROJQUAY-14857: Fix(Build)
+- [0e1fec5e2](https://github.com/quay/quay/commit/0e1fec5e25c325dcc14a1c8be06b05f1a470ebc9): ship tools/ in the image ([#8326](https://github.com/quay/quay/issues/8326))
+### [Redhat-3.10] PROJQUAY-14899: Fix(Cve)
+- [891a9cbca](https://github.com/quay/quay/commit/891a9cbca653f4aa331e26f2615231580a135bb8): bump pypdf to 7.1.1 ([#8393](https://github.com/quay/quay/issues/8393))
 
 <a name="v3.10.28"></a>
 ## [v3.10.28] - 2026-11-06
@@ -2575,8 +2591,8 @@
 ### Release
 - [9dd55deed](https://github.com/quay/quay/commit/9dd55deed36c82b9499b3d230802e37e35b2cbc7): fixing Release action (PROJQUAY-1486)
 
-[Unreleased]: https://github.com/quay/quay/compare/v3.10.29...HEAD
-[v3.10.29]: https://github.com/quay/quay/compare/v3.10.28...v3.10.29
+[Unreleased]: https://github.com/quay/quay/compare/v3.10.30...HEAD
+[v3.10.30]: https://github.com/quay/quay/compare/v3.10.28...v3.10.30
 [v3.10.28]: https://github.com/quay/quay/compare/v3.10.27...v3.10.28
 [v3.10.27]: https://github.com/quay/quay/compare/v3.10.26...v3.10.27
 [v3.10.26]: https://github.com/quay/quay/compare/v3.10.25...v3.10.26
