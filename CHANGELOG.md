@@ -3,10 +3,16 @@
 [Red Hat Customer Portal](https://access.redhat.com/documentation/en-us/red_hat_quay/3.15/html/red_hat_quay_release_notes/index)
 
 
-<a name="v3.15.10"></a>
-## [v3.15.10] - 2026-11-27
+<a name="v3.15.11"></a>
+## [v3.15.11] - 2026-12-15
+### [Redhat-3.15] NO-ISSUE: Chore(Build)
+- [99cdec5c6](https://github.com/quay/quay/commit/99cdec5c680221664d6d7eb364ebcdfd990ae73e): remove unused RPM lockfile ([#8283](https://github.com/quay/quay/issues/8283))
+### [Redhat-3.15] NO-ISSUE: Fix(Build)
+- [aa35555aa](https://github.com/quay/quay/commit/aa35555aafb65661c4b5898419230154ff1c0e22): set QUAY_VERSION from ART BUILD_VERSION ([#8264](https://github.com/quay/quay/issues/8264))
 ### [Redhat-3.15] NO-ISSUE: Test(Registry)
 - [16a4f5d36](https://github.com/quay/quay/commit/16a4f5d3651d3bb4b9420e6a89ebc24660bb7679): import registry app in endpoint security tests ([#8080](https://github.com/quay/quay/issues/8080))
+### [Redhat-3.15] PROJQUAY-12790: Chore(Changelog)
+- [8ffb5a01c](https://github.com/quay/quay/commit/8ffb5a01cdf6f37b332bd9b04efb1a57369f9ab6): prepare v3.15.10 release notes ([#8247](https://github.com/quay/quay/issues/8247))
 ### [Redhat-3.15] PROJQUAY-13611: Fix(Cve)
 - [59c41e575](https://github.com/quay/quay/commit/59c41e57551d129a346359f45d170b8d2cb65a08): bump brace-expansion to 1.1.19 ([#8026](https://github.com/quay/quay/issues/8026))
 ### [Redhat-3.15] PROJQUAY-13740: Fix(Cve): CVE-2026-110642
@@ -23,10 +29,20 @@
 - [0f6e5074e](https://github.com/quay/quay/commit/0f6e5074e1df9e6961380a58f9963b672cd27b24): bump azure-core to 1.38.0 ([#8092](https://github.com/quay/quay/issues/8092))
 ### [Redhat-3.15] PROJQUAY-14424: Fix(Storage)
 - [ef12858c3](https://github.com/quay/quay/commit/ef12858c3bcb5bc4d20df97316c8cc8a20d86dc2): disable default boto checksums for GCS ([#8111](https://github.com/quay/quay/issues/8111))
+### [Redhat-3.15] PROJQUAY-14515: Deps
+- [afb29231d](https://github.com/quay/quay/commit/afb29231da405f3a8da4b13b247e23739437a5f1): update registry.access.redhat.com/ubi8/go-toolset to v1.26 and golang.org/x/net to v0.60.0 ([#8297](https://github.com/quay/quay/issues/8297))
 ### [Redhat-3.15] PROJQUAY-14542: Fix(Cve)
 - [97211194d](https://github.com/quay/quay/commit/97211194d36d86d537782218cde2d5f79b9ac84e): CVE-2026-119025 - bump open to 11.0.0 ([#8218](https://github.com/quay/quay/issues/8218))
 ### [Redhat-3.15] PROJQUAY-14591: Fix(Buildtrigger)
 - [e761201a1](https://github.com/quay/quay/commit/e761201a1a8ec66cf2bb2d3f087614ff48339ca3): generate RSA 4096 SSH deploy keys ([#8205](https://github.com/quay/quay/issues/8205))
+### [Redhat-3.15] PROJQUAY-14626: Fix(Cve)
+- [3ee0fca63](https://github.com/quay/quay/commit/3ee0fca63051eeb4b1f4b8f40ad85b00f88bd398): bump python deps ([#8374](https://github.com/quay/quay/issues/8374))
+### [Redhat-3.15] PROJQUAY-14642: Fix(Cve)
+- [f3c438d0c](https://github.com/quay/quay/commit/f3c438d0c11aa9246927b881c2cf857bb99f9e30): bump JS dependencies for multiple CVEs ([#8358](https://github.com/quay/quay/issues/8358))
+### [Redhat-3.15] PROJQUAY-14791: Fix(Build)
+- [6f04d483c](https://github.com/quay/quay/commit/6f04d483cfdf05ac08554820695a695617d4ce53): ship tools/ in the image ([#8300](https://github.com/quay/quay/issues/8300))
+### [Redhat-3.15] PROJQUAY-14902: Fix(Cve)
+- [01ae905ee](https://github.com/quay/quay/commit/01ae905eea1163da5ce73518a4381644f56b87cb): bump pypdf to 7.1.1 ([#8398](https://github.com/quay/quay/issues/8398))
 
 <a name="v3.15.9"></a>
 ## [v3.15.9] - 2026-11-06
@@ -464,6 +480,31 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 ### [Redhat-3.15] Ui
 - [8bc4c4e6b](https://github.com/quay/quay/commit/8bc4c4e6b1d9f18e1ea129b3fa3ddcbe6dfad48f): loading repository list immediately (PROJQUAY-5752) ([#4088](https://github.com/quay/quay/issues/4088))
 - [0ec617c12](https://github.com/quay/quay/commit/0ec617c127d8036805ba54dd6efaa6de8614fc85): Add notification drawer to ui (PROJQUAY-6305) ([#4020](https://github.com/quay/quay/issues/4020))
+
+<a name="v3.14.11"></a>
+## [v3.14.11] - 2026-11-27
+### [Redhat-3.14] NO-ISSUE: Test(Registry)
+- [2c5755c99](https://github.com/quay/quay/commit/2c5755c999228559238f472bc1053e2c471f3085): import registry app in endpoint security tests ([#8081](https://github.com/quay/quay/issues/8081))
+### [Redhat-3.14] PROJQUAY-13610: Fix(Cve)
+- [51d331234](https://github.com/quay/quay/commit/51d3312349db4a8e7748fa6bded976c893e3263a): bump brace-expansion to 1.1.19 ([#8028](https://github.com/quay/quay/issues/8028))
+### [Redhat-3.14] PROJQUAY-13739: Fix(Cve): CVE-2026-110642
+- [652e5b4ce](https://github.com/quay/quay/commit/652e5b4ce7bd97b23b48401f288b5802dc36a8ad): Bump xhtml2pdf to 0.2.19 ([#7952](https://github.com/quay/quay/issues/7952))
+### [Redhat-3.14] PROJQUAY-14006: Fix(Cve): CVE-2026-114613
+- [05c190ffd](https://github.com/quay/quay/commit/05c190ffd1718c008b5c8eda33dbab000bf35e0c): Bump msgpack to 1.2.3 ([#7961](https://github.com/quay/quay/issues/7961))
+### [Redhat-3.14] PROJQUAY-14032: Fix(Cve): CVE-2026-114616
+- [5e0447696](https://github.com/quay/quay/commit/5e04476969ec1d90cc67137870404dff073c40d5): Bump Authlib to 1.9.1 ([#7975](https://github.com/quay/quay/issues/7975))
+### [Redhat-3.14] PROJQUAY-14114: Fix(Cve)
+- [c84a2ce21](https://github.com/quay/quay/commit/c84a2ce218f8ad01c3e93b5d7719124227bf1eab): CVE-2026-119025 - bump open to 11.0.0 ([#8219](https://github.com/quay/quay/issues/8219))
+### [Redhat-3.14] PROJQUAY-14180: Fix(Cve): CVE-2026-119194
+- [c44ae38e6](https://github.com/quay/quay/commit/c44ae38e6a9282bb44ee46a3a3d991b219d8fcc0): Bump pyasn1 to 0.6.5 ([#7985](https://github.com/quay/quay/issues/7985))
+### [Redhat-3.14] PROJQUAY-14240: Chore(Deps)
+- [15bdd5b59](https://github.com/quay/quay/commit/15bdd5b595d8c6847a7d6fef4770bc07d3fa3c09): update Python dependency pins ([#8039](https://github.com/quay/quay/issues/8039))
+### [Redhat-3.14] PROJQUAY-14305: Fix(Cve)
+- [2c03cd967](https://github.com/quay/quay/commit/2c03cd967d6fa63d871330900a88b15fcb9c1423): bump azure-core to 1.38.0 ([#8095](https://github.com/quay/quay/issues/8095))
+### [Redhat-3.14] PROJQUAY-14425: Fix(Storage)
+- [534c601f2](https://github.com/quay/quay/commit/534c601f265b32839d436ad45d888fd85e7e2980): disable default boto checksums for GCS ([#8112](https://github.com/quay/quay/issues/8112))
+### [Redhat-3.14] PROJQUAY-14591: Fix(Buildtrigger)
+- [1930060c2](https://github.com/quay/quay/commit/1930060c241ee08069951c0835926e5400fd7b62): generate RSA 4096 SSH deploy keys ([#8208](https://github.com/quay/quay/issues/8208))
 
 <a name="v3.14.10"></a>
 ## [v3.14.10] - 2026-11-06
@@ -4697,8 +4738,8 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 ### Release
 - [9dd55deed](https://github.com/quay/quay/commit/9dd55deed36c82b9499b3d230802e37e35b2cbc7): fixing Release action (PROJQUAY-1486)
 
-[Unreleased]: https://github.com/quay/quay/compare/v3.15.10...HEAD
-[v3.15.10]: https://github.com/quay/quay/compare/v3.15.9...v3.15.10
+[Unreleased]: https://github.com/quay/quay/compare/v3.15.11...HEAD
+[v3.15.11]: https://github.com/quay/quay/compare/v3.15.9...v3.15.11
 [v3.15.9]: https://github.com/quay/quay/compare/v3.15.8...v3.15.9
 [v3.15.8]: https://github.com/quay/quay/compare/v3.15.7...v3.15.8
 [v3.15.7]: https://github.com/quay/quay/compare/v3.15.6...v3.15.7
@@ -4708,7 +4749,8 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 [v3.15.3]: https://github.com/quay/quay/compare/v3.15.2...v3.15.3
 [v3.15.2]: https://github.com/quay/quay/compare/v3.15.1...v3.15.2
 [v3.15.1]: https://github.com/quay/quay/compare/v3.15.0...v3.15.1
-[v3.15.0]: https://github.com/quay/quay/compare/v3.14.10...v3.15.0
+[v3.15.0]: https://github.com/quay/quay/compare/v3.14.11...v3.15.0
+[v3.14.11]: https://github.com/quay/quay/compare/v3.14.10...v3.14.11
 [v3.14.10]: https://github.com/quay/quay/compare/v3.14.9...v3.14.10
 [v3.14.9]: https://github.com/quay/quay/compare/v3.14.8...v3.14.9
 [v3.14.8]: https://github.com/quay/quay/compare/v3.14.7...v3.14.8
