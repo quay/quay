@@ -27,8 +27,12 @@ MPU_DELETION_DATE_THRESHOLD = timedelta(seconds=MPU_CLEANUP_TTL)
 # check if there are any stale MPUs every 6 hours
 MPU_CLEANUP_FREQUENCY = 6 * 60 * 60
 
-EXPORTED_LOGS_DELETION_DATE_THRESHOLD = timedelta(
-    seconds=app.config.get("EXPORT_ACTION_LOGS_SECONDS", 60 * 60)
+# Download links are issued slightly after the log file is written, so keep files a bit longer than
+# the links are valid for.
+EXPORTED_LOGS_DELETION_GRACE_PERIOD = timedelta(minutes=5)
+EXPORTED_LOGS_DELETION_DATE_THRESHOLD = (
+    timedelta(seconds=app.config.get("EXPORT_ACTION_LOGS_SECONDS", 60 * 60))
+    + EXPORTED_LOGS_DELETION_GRACE_PERIOD
 )
 
 EXPORT_LOGS_STORAGE_PATH = app.config.get("EXPORT_ACTION_LOGS_STORAGE_PATH", "exportedactionlogs")

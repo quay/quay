@@ -3,7 +3,6 @@ import os
 import tarfile
 from contextlib import closing
 from io import BytesIO
-from test.fixtures import *
 
 import pytest
 
@@ -12,12 +11,16 @@ from data.registry_model.blobuploader import (
     BlobTooLargeException,
     BlobUploadException,
     BlobUploadSettings,
+    create_blob_upload,
     retrieve_blob_upload_manager,
     upload_blob,
 )
 from data.registry_model.registry_oci_model import OCIModel
+from digest.digest_tools import content_path, sha256_digest
 from storage.distributedstorage import DistributedStorage
 from storage.fakestorage import FakeStorage
+from storage.local import LocalStorage
+from test.fixtures import *
 
 
 @pytest.fixture()
@@ -153,3 +156,53 @@ def test_uncompressed_size(registry_model):
 
     assert blob.compressed_size is not None
     assert blob.uncompressed_size is not None
+
+
+class _DisconnectingStream(object):
+    """
+    Returns the given data and then fails, like a client disconnecting mid-chunk.
+    """
+
+    def __init__(self, data):
+        self._data = BytesIO(data)
+
+    def read(self, size=-1):
+        data = self._data.read(size)
+        if not data:
+            raise IOError("client disconnected")
+        return data
+
+
+@pytest.mark.parametrize("partial_data", [b"D", b"DEFGH"])
+@pytest.mark.parametrize("retry_offset", [0, 3])
+def test_retry_after_partial_chunk_on_local_storage(
+    partial_data, retry_offset, registry_model, tmpdir
+):
+    """
+    Verifies that data left over by a failed chunk doesn't end up in the blob. The digest check
+    can't catch this, as it's calculated from the incoming stream and not from the stored file.
+    """
+    repository_ref = registry_model.lookup_repository("devtable", "complex")
+    storage = DistributedStorage({"local_us": LocalStorage(None, str(tmpdir))}, ["local_us"])
+    settings = BlobUploadSettings("2M", 3600)
+    app_config = {"TESTING": True}
+
+    manager = create_blob_upload(repository_ref, storage, settings)
+    upload_id = manager.blob_upload_id
+    manager.upload_chunk(app_config, BytesIO(b"ABC"), 0, 3)
+
+    # Each request loads the upload from the database again.
+    manager = retrieve_blob_upload_manager(repository_ref, upload_id, storage, settings)
+    with pytest.raises(BlobUploadException):
+        manager.upload_chunk(app_config, _DisconnectingStream(partial_data), 3, 10)
+
+    manager = retrieve_blob_upload_manager(repository_ref, upload_id, storage, settings)
+    manager.upload_chunk(app_config, BytesIO(b"DEF"), retry_offset, 3)
+
+    # The final PUT usually has no body and no Content-Range.
+    manager = retrieve_blob_upload_manager(repository_ref, upload_id, storage, settings)
+    manager.upload_chunk(app_config, BytesIO(b""))
+
+    digest = sha256_digest(b"ABCDEF")
+    assert manager.commit_to_blob(app_config, digest) is not None
+    assert storage.get_content(["local_us"], content_path(digest)) == b"ABCDEF"

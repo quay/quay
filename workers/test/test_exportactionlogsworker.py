@@ -13,7 +13,7 @@ from app import app as realapp
 from app import storage as test_storage
 from data import database, model
 from data.logs_model import logs_model
-from storage import DistributedStorage, S3Storage, StorageContext
+from storage import DistributedStorage, LocalStorage, S3Storage, StorageContext
 from test.fixtures import *
 from workers.exportactionlogsworker import (
     POLL_PERIOD_SECONDS,
@@ -29,10 +29,12 @@ _TEST_PATH = "some/path"
 _TEST_CONTEXT = StorageContext("nyc", None, None, None)
 
 
-@pytest.fixture(params=["test", "mock_aws"])
-def storage_engine(request):
+@pytest.fixture(params=["test", "local", "mock_aws"])
+def storage_engine(request, tmpdir):
     if request.param == "test":
         yield test_storage
+    elif request.param == "local":
+        yield DistributedStorage({"foo": LocalStorage(_TEST_CONTEXT, str(tmpdir))}, ["foo"])
     else:
         with mock_aws():
             # Create a test bucket and put some test content.
