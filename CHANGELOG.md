@@ -3,6 +3,25 @@
 [Red Hat Customer Portal](https://access.redhat.com/documentation/en-us/red_hat_quay/3.14/html/red_hat_quay_release_notes/index)
 
 
+<a name="v3.14.12"></a>
+## [v3.14.12] - 2026-12-15
+### [Redhat-3.14] NO-ISSUE: Chore(Build)
+- [7fc961abd](https://github.com/quay/quay/commit/7fc961abdac778cb244ed66469fabd6b7d1b8cff): remove unused RPM lockfile ([#8281](https://github.com/quay/quay/issues/8281))
+### [Redhat-3.14] NO-ISSUE: Fix(Build)
+- [5483c544a](https://github.com/quay/quay/commit/5483c544af04383b15cd90985e758128dbee5800): set QUAY_VERSION from ART BUILD_VERSION ([#8265](https://github.com/quay/quay/issues/8265))
+### [Redhat-3.14] PROJQUAY-14513: Deps
+- [c4d6f8dc0](https://github.com/quay/quay/commit/c4d6f8dc023b7d0bbdcc174fb0d7ed2ab4e31209): golang.org/x/net to v0.60.0 ([#8316](https://github.com/quay/quay/issues/8316))
+### [Redhat-3.14] PROJQUAY-14596: Chore(Changelog)
+- [2bc7a7a31](https://github.com/quay/quay/commit/2bc7a7a3102ed31f5fe53b35517d99d6a804da05): prepare v3.14.11 release notes ([#8248](https://github.com/quay/quay/issues/8248))
+### [Redhat-3.14] PROJQUAY-14625: Fix(Cve)
+- [be97ac787](https://github.com/quay/quay/commit/be97ac787723d579636d62f0bcba1de7b91d5307): bump python deps ([#8375](https://github.com/quay/quay/issues/8375))
+### [Redhat-3.14] PROJQUAY-14641: Fix(Cve)
+- [e88bdc174](https://github.com/quay/quay/commit/e88bdc174fde9e132a8bae673f9ecce6aac2a153): bump JS dependencies for multiple CVEs ([#8359](https://github.com/quay/quay/issues/8359))
+### [Redhat-3.14] PROJQUAY-14841: Fix(Build)
+- [054d2a826](https://github.com/quay/quay/commit/054d2a8264bb16716405c7095ce5e1c642bf8dce): ship tools/ in the image ([#8302](https://github.com/quay/quay/issues/8302))
+### [Redhat-3.14] PROJQUAY-14901: Fix(Cve)
+- [0153a8380](https://github.com/quay/quay/commit/0153a838038d31806a65f1be5b189154aace86d6): bump pypdf to 7.1.1 ([#8392](https://github.com/quay/quay/issues/8392))
+
 <a name="v3.14.11"></a>
 ## [v3.14.11] - 2026-11-27
 ### [Redhat-3.14] NO-ISSUE: Test(Registry)
@@ -4260,7 +4279,8 @@ LDAP lookup of robot accounts in the UI for granting permission has been dropped
 ### Release
 - [9dd55deed](https://github.com/quay/quay/commit/9dd55deed36c82b9499b3d230802e37e35b2cbc7): fixing Release action (PROJQUAY-1486)
 
-[Unreleased]: https://github.com/quay/quay/compare/v3.14.11...HEAD
+[Unreleased]: https://github.com/quay/quay/compare/v3.14.12...HEAD
+[v3.14.12]: https://github.com/quay/quay/compare/v3.14.11...v3.14.12
 [v3.14.11]: https://github.com/quay/quay/compare/v3.14.10...v3.14.11
 [v3.14.10]: https://github.com/quay/quay/compare/v3.14.9...v3.14.10
 [v3.14.9]: https://github.com/quay/quay/compare/v3.14.8...v3.14.9
