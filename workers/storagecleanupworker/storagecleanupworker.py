@@ -27,9 +27,11 @@ MPU_DELETION_DATE_THRESHOLD = timedelta(seconds=MPU_CLEANUP_TTL)
 # check if there are any stale MPUs every 6 hours
 MPU_CLEANUP_FREQUENCY = 6 * 60 * 60
 
-# Download links are issued slightly after the log file is written, so keep files a bit longer than
-# the links are valid for.
-EXPORTED_LOGS_DELETION_GRACE_PERIOD = timedelta(minutes=5)
+# Cleanup goes by the modification time of the log file, but the download link is only issued once
+# the upload is completed. Some storage engines set the modification time when they start assembling
+# the final file, which can take a while for large exports. Keep files longer than the links are
+# valid for, so that a file isn't deleted while its link still works.
+EXPORTED_LOGS_DELETION_GRACE_PERIOD = timedelta(hours=1)
 EXPORTED_LOGS_DELETION_DATE_THRESHOLD = (
     timedelta(seconds=app.config.get("EXPORT_ACTION_LOGS_SECONDS", 60 * 60))
     + EXPORTED_LOGS_DELETION_GRACE_PERIOD

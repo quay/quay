@@ -223,7 +223,7 @@ class TestExportLogsWorkerSSRFProtection:
             called[0] = True
             return {"status_code": 200, "content": "{}"}
 
-        job_details = _make_job_details("http://169.254.169.254/latest/meta-data")
+        job_details = _make_job_details("https://169.254.169.254/latest/meta-data")
 
         with HTTMock(handle_request):
             worker._report_results(
@@ -236,7 +236,7 @@ class TestExportLogsWorkerSSRFProtection:
         """Worker skips POST but still sends email when callback URL is blocked."""
         worker = ExportActionLogsWorker(None)
         job_details = _make_job_details(
-            "http://169.254.169.254/latest/meta-data",
+            "https://169.254.169.254/latest/meta-data",
             callback_email="test@example.com",
         )
 
