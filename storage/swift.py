@@ -565,6 +565,32 @@ class SwiftStorage(BaseStorage):
         with self.stream_read_file(path) as fp:
             destination.stream_write(path, fp)
 
+    def _delete_manifest_segments(self, object_name):
+        """
+        Deletes the segments of a Dynamic Large Object, leaving its manifest in place. Expects the
+        full object name, as returned by a container listing. Does nothing if the object is not
+        segmented. Raises a ClientException if a segment could not be deleted.
+        """
+        headers = self._get_connection().head_object(self._swift_container, object_name) or {}
+        object_manifest = headers.get("x-object-manifest", headers.get("X-Object-Manifest"))
+        if object_manifest is None:
+            return
+
+        container_name, _, prefix_path = object_manifest.partition("/")
+        if container_name != self._swift_container or not prefix_path:
+            raise ClientException("Unexpected manifest %s on %s" % (object_manifest, object_name))
+
+        _, segments = self._get_connection().get_container(
+            self._swift_container, prefix=prefix_path, full_listing=True
+        )
+        for segment in segments:
+            try:
+                self._get_connection().delete_object(self._swift_container, segment["name"])
+            except ClientException as ex:
+                # Already deleted.
+                if ex.http_status != 404:
+                    raise
+
     def clean_exported_action_logs(self, deletion_date_threshold, log_path):
         """
         Lists and deletes all exported log files which are older than the
@@ -588,7 +614,7 @@ class SwiftStorage(BaseStorage):
         for obj in obj_list:
             filename = obj["name"].split("/")[-1]
             try:
-                last_modified = datetime.fromisoformat(obj["last-modified"]).replace(
+                last_modified = datetime.fromisoformat(obj["last_modified"]).replace(
                     tzinfo=timezone.utc
                 )
             except (KeyError, ValueError) as e:
@@ -596,6 +622,9 @@ class SwiftStorage(BaseStorage):
                 continue
             if last_modified <= cutoff and _EXPORTED_LOG_FILENAME_RE.fullmatch(filename):
                 try:
+                    # Segments go first: if any deletion fails, the manifest is still there for the
+                    # next run to find the remaining segments.
+                    self._delete_manifest_segments(obj["name"])
                     self._get_connection().delete_object(self._swift_container, obj["name"])
                     logger.debug("Expired exported log deleted from %s: %s", log_path, filename)
                 except ClientException as e:

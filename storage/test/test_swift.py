@@ -88,7 +88,7 @@ class FakeSwift(object):
                         "name": path,
                         "bytes": len(data["content"]),
                         "content-type": data["content_type"],
-                        "last-modified": data["upload_time"],
+                        "last_modified": data["upload_time"],
                     }
                 )
         return {}, objs
@@ -721,3 +721,85 @@ def test_cleanup_of_expired_logs_gracefully_handles_errors():
     logging.debug(remaining_keys)
     assert len(remaining_keys) == 1
     assert remaining_keys[0]["name"].endswith(keys[2])
+
+
+def _export_segmented_log(storage_engine):
+    """
+    Stores a log the way the export worker does. Returns the name of its manifest.
+    """
+    path = f"{_TEST_LOG_PATH}{uuid.uuid4()}-{uuid.uuid4()}"
+    upload_id, metadata = storage_engine.initiate_chunked_upload()
+    for chunk in (b'{"logs": [', b"]}"):
+        _, metadata, error = storage_engine.stream_upload_chunk(
+            upload_id, 0, -1, io.BytesIO(chunk), metadata
+        )
+        assert error is None
+    storage_engine.complete_chunked_upload(upload_id, path, metadata)
+    return storage_engine._normalize_path(path)
+
+
+def test_export_log_cleanup_deletes_segments():
+    """
+    Verifies that the segments holding the log content are deleted with the manifest, and that
+    segments of other uploads are kept.
+    """
+    storage_engine = FakeSwiftStorage(**base_args)
+    objects = storage_engine._connection.containers["container-name"]
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    with freeze_time(now):
+        _export_segmented_log(storage_engine)
+    with freeze_time(now + timedelta(hours=2)):
+        before = set(objects)
+        _export_segmented_log(storage_engine)
+        recent = set(objects) - before
+        storage_engine.clean_exported_action_logs(timedelta(hours=1), _TEST_LOG_PATH)
+
+    assert len(recent) > 1
+    assert set(objects) == recent
+
+
+def test_export_log_cleanup_keeps_manifest_until_segments_are_deleted():
+    """
+    Verifies that a failed segment deletion is retried on the next run.
+    """
+    storage_engine = FakeSwiftStorage(**base_args)
+    objects = storage_engine._connection.containers["container-name"]
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    with freeze_time(now):
+        manifest = _export_segmented_log(storage_engine)
+
+    orig_delete = FakeSwift.delete_object
+
+    def failing_delete(self, container, path):
+        if "segments/" in path:
+            raise ClientException("Simulated deletion error", http_status=500)
+        return orig_delete(self, container, path)
+
+    with freeze_time(now + timedelta(hours=2)):
+        with patch.object(FakeSwift, "delete_object", new=failing_delete):
+            storage_engine.clean_exported_action_logs(timedelta(hours=1), _TEST_LOG_PATH)
+        assert manifest in objects
+
+        storage_engine.clean_exported_action_logs(timedelta(hours=1), _TEST_LOG_PATH)
+        assert not objects
+
+
+@pytest.mark.parametrize("manifest", ["other-container/segments/abc", "container-name/"])
+def test_export_log_cleanup_ignores_unexpected_manifest(manifest):
+    """
+    Verifies that nothing is deleted if the manifest doesn't point to segments in our container.
+    """
+    storage_engine = FakeSwiftStorage(**base_args)
+    objects = storage_engine._connection.containers["container-name"]
+    storage_engine.put_content("sha256/ab/abcd", b"blob")
+    storage_engine._put_object(
+        f"{_TEST_LOG_PATH}{uuid.uuid4()}-{uuid.uuid4()}",
+        b"",
+        headers={"X-Object-Manifest": manifest},
+    )
+    before = set(objects)
+
+    storage_engine.clean_exported_action_logs(timedelta(0), _TEST_LOG_PATH)
+    assert set(objects) == before
