@@ -786,18 +786,37 @@ def test_export_log_cleanup_keeps_manifest_until_segments_are_deleted():
         assert not objects
 
 
-@pytest.mark.parametrize("manifest", ["other-container/segments/abc", "container-name/"])
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        "other-container/{root}/segments/{upload_id}",
+        "container-name/",
+        "container-name/{root}",
+        "container-name/{root}/sha256",
+        "container-name/{root}/segments",
+        "container-name/{root}/segments/",
+        "container-name/{root}/segments/{upload_id}/000000000",
+        "container-name/segments/{upload_id}",
+    ],
+)
 def test_export_log_cleanup_ignores_unexpected_manifest(manifest):
     """
-    Verifies that nothing is deleted if the manifest doesn't point to segments in our container.
+    Verifies that nothing is deleted if the manifest doesn't point to the segments of a single
+    upload in our container.
     """
     storage_engine = FakeSwiftStorage(**base_args)
     objects = storage_engine._connection.containers["container-name"]
+    upload_id = str(uuid.uuid4())
     storage_engine.put_content("sha256/ab/abcd", b"blob")
+    storage_engine.put_content(f"segments/{upload_id}/000000000", b"layer segment")
     storage_engine._put_object(
         f"{_TEST_LOG_PATH}{uuid.uuid4()}-{uuid.uuid4()}",
         b"",
-        headers={"X-Object-Manifest": manifest},
+        headers={
+            "X-Object-Manifest": manifest.format(
+                root=storage_engine._storage_path, upload_id=upload_id
+            )
+        },
     )
     before = set(objects)
 

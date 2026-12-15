@@ -322,3 +322,30 @@ def test_exported_log_is_kept_while_its_link_is_valid(
             StorageCleanupWorker()._try_cleanup_exported_logs()
 
     assert local_storage.exists(key) == is_kept
+
+
+@pytest.mark.parametrize(
+    "log_path, is_cleaned",
+    [
+        ("", False),
+        (None, False),
+        ("/", False),
+        (".", False),
+        ("./", False),
+        ("exportedactionlogs", True),
+        ("/exportedactionlogs/", True),
+    ],
+)
+def test_export_log_cleanup_requires_a_log_directory(log_path, is_cleaned, initialized_db):
+    """
+    Verifies that cleanup doesn't run over the whole storage if the log path is empty.
+    """
+    storage_mock = Mock()
+    storage_mock.preferred_locations = ["default"]
+
+    module = "workers.storagecleanupworker.storagecleanupworker"
+    with patch(f"{module}.GlobalLock"), patch(f"{module}.storage", storage_mock):
+        with patch(f"{module}.EXPORT_LOGS_STORAGE_PATH", log_path):
+            StorageCleanupWorker()._try_cleanup_exported_logs()
+
+    assert storage_mock.clean_exported_action_logs.called == is_cleaned
