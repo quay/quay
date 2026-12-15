@@ -43,6 +43,7 @@ from data.model.org_mirror import (
 from data.model.repo_mirror import (
     check_repo_mirror_sync_status,
     claim_mirror,
+    mirror_claim_superseded,
     release_mirror,
 )
 from data.model.user import retrieve_robot_token
@@ -434,6 +435,9 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
             )
 
         for tag_index, tag in enumerate(tags):
+            if mirror_claim_superseded(mirror):
+                raise PreemptedException
+
             src_image = "docker://%s:%s" % (mirror.external_reference, tag)
             dest_image = "docker://%s/%s/%s:%s" % (
                 dest_server,
@@ -515,6 +519,8 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 )
                 logger.info("Source '%s' successful sync." % src_image)
 
+        if mirror_claim_superseded(mirror):
+            raise PreemptedException
         delete_obsolete_tags(mirror, tags)
 
     except PreemptedException:
@@ -575,12 +581,12 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 stderr="Not applicable",
             )
 
-            # Rollback the state of repo if feature is enabled,
-            # otherwise only rollback those that failed
-            if app.config.get("REPO_MIRROR_ROLLBACK", False):
-                rollback(mirror, now_ms)
-            else:
-                rollback(mirror, now_ms, failed_tags)
+            # A replacement worker may already have pushed new tags.
+            if not mirror_claim_superseded(mirror):
+                if app.config.get("REPO_MIRROR_ROLLBACK", False):
+                    rollback(mirror, now_ms)
+                else:
+                    rollback(mirror, now_ms, failed_tags)
         elif overall_status == RepoMirrorStatus.CANCEL:
             log_message = "'%s' with tag pattern '%s'"
             emit_log(

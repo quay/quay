@@ -9,6 +9,7 @@ import pytest
 
 from data.database import Manifest, RepoMirrorConfig, RepoMirrorStatus
 from data.encryption import DecryptionFailureException
+from data.model.repo_mirror import claim_mirror
 from data.model.test.test_repo_mirroring import create_mirror_repo_robot
 from data.model.user import retrieve_robot_token
 from test.fixtures import *
@@ -87,6 +88,60 @@ def test_successful_mirror(run_skopeo_mock, initialized_db, app):
     worker._process_mirrors()
 
     assert [] == skopeo_calls
+
+
+@pytest.mark.parametrize(
+    "tags, copy_raises",
+    [(["latest", "next"], False), (["latest"], False), (["latest"], True)],
+)
+@disable_existing_mirrors
+def test_superseded_worker_stops_after_copy(initialized_db, app, tags, copy_raises):
+    """An older worker must leave subsequent tags and cleanup to the new owner."""
+    mirror, _ = create_mirror_repo_robot(["latest", "next"])
+    skopeo = mock.Mock()
+    owners = []
+
+    def take_over(*args, **kwargs):
+        current = RepoMirrorConfig.get_by_id(mirror.id)
+        owners.append(claim_mirror(current))
+        if copy_raises:
+            raise RuntimeError("copy interrupted")
+        return SkopeoResults(True, [], "stdout", "")
+
+    skopeo.copy.side_effect = take_over
+    with (
+        patch("data.model.repo_mirror.MAX_SYNC_DURATION", 0),
+        patch("workers.repomirrorworker.tags_to_mirror", return_value=tags),
+        patch("workers.repomirrorworker.delete_obsolete_tags") as cleanup,
+        patch("workers.repomirrorworker.rollback") as rollback,
+    ):
+        perform_mirror(skopeo, mirror)
+
+    skopeo.copy.assert_called_once()
+    assert owners[0] is not None
+    updated = RepoMirrorConfig.get_by_id(mirror.id)
+    assert updated.sync_transaction_id == owners[0].sync_transaction_id
+    assert updated.sync_status == RepoMirrorStatus.SYNCING
+    cleanup.assert_not_called()
+    rollback.assert_not_called()
+
+
+@disable_existing_mirrors
+@mock.patch("util.repomirror.skopeomirror.SkopeoMirror.run_skopeo")
+def test_worker_recovers_expired_mirror(run_skopeo_mock, initialized_db, app):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    mirror.sync_status = RepoMirrorStatus.SYNCING
+    mirror.sync_expiration_date = mirror.sync_start_date
+    mirror.save()
+    run_skopeo_mock.return_value = SkopeoResults(True, [], '{"Tags": []}', "")
+
+    perform_mirror(SkopeoMirror(), mirror)
+
+    run_skopeo_mock.assert_called_once()
+    updated = RepoMirrorConfig.get_by_id(mirror.id)
+    assert updated.sync_status == RepoMirrorStatus.SUCCESS
+    assert updated.sync_expiration_date is None
+    assert updated.sync_start_date > mirror.sync_start_date
 
 
 @disable_existing_mirrors
@@ -2256,6 +2311,7 @@ def test_perform_mirror_decryption_failure(
 
     # claim_mirror returns a mock with decrypt that raises
     mock_claimed = mock.MagicMock()
+    mock_claimed.sync_expiration_date = mirror.sync_expiration_date
     mock_claimed.id = mirror.id
     mock_claimed.external_reference = mirror.external_reference
     mock_claimed.root_rule.rule_value = ["latest"]
