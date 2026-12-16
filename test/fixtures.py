@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import inspect
 import os
@@ -8,7 +9,7 @@ from collections import namedtuple
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-import psycopg2  # type: ignore[import]
+import psycopg
 import pytest
 from filelock import FileLock
 from flask import Flask, jsonify
@@ -18,7 +19,7 @@ from flask_mail import Mail
 from flask_principal import Principal, identity_loaded
 from mock import patch
 from peewee import InternalError, SqliteDatabase
-from psycopg2 import sql
+from psycopg import sql
 
 import features
 
@@ -83,6 +84,23 @@ __all__ = [
 ]
 
 
+def _init_db_lock(tmpdir_factory):
+    """
+    Returns the lock guarding the database initialization across pytest-xdist workers.
+
+    A real database (like MySQL) needs one lock shared across all workers. SQLite gives each
+    worker its own database and PostgreSQL gives each worker its own schema, these workers are initialized
+    independently. Sharing one lock across all of them would make the last worker wait for
+    all the others and can exceed the lock timeout on machines with a large amount of cores.
+    """
+    if not os.environ.get("TEST_DATABASE_URI") or _test_database_schema() is not None:
+        return contextlib.nullcontext()
+
+    # tmpdir_factory.getbasetemp() returns py.path.local.LocalPath, use dirpath() for parent
+    lock_file = str(tmpdir_factory.getbasetemp().dirpath("db_init.lock"))
+    return FileLock(lock_file, timeout=300)
+
+
 @pytest.fixture(scope="session")
 def init_db_path(tmpdir_factory):
     """
@@ -95,12 +113,7 @@ def init_db_path(tmpdir_factory):
     # NOTE: We use a global here because pytest runs this code multiple times, due to the fixture
     # being imported instead of being in a conftest. Moving to conftest has its own issues, and this
     # call is quite slow, so we simply cache it here.
-
-    # Use file lock to coordinate database initialization across pytest-xdist workers
-    # tmpdir_factory.getbasetemp() returns py.path.local.LocalPath, use dirpath() for parent
-    lock_file = str(tmpdir_factory.getbasetemp().dirpath("db_init.lock"))
-
-    with FileLock(lock_file, timeout=300):
+    with _init_db_lock(tmpdir_factory):
         global INIT_DB_PATH
         INIT_DB_PATH = INIT_DB_PATH or _init_db_path(tmpdir_factory)
         return INIT_DB_PATH
@@ -135,7 +148,7 @@ def _database_uri_for_schema(db_uri, schema):
 
 def _create_test_schema(db_uri, schema):
     """Create a clean schema for one pytest-xdist worker."""
-    connection = psycopg2.connect(db_uri)
+    connection = psycopg.connect(db_uri)
     try:
         connection.autocommit = True
         with connection.cursor() as cursor:
