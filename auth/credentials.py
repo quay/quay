@@ -37,6 +37,36 @@ class CredentialKind(Enum):
     app_specific_token = APP_SPECIFIC_TOKEN_USERNAME
 
 
+def _log_robot_login_failure(auth_username, message):
+    """Best-effort robot login_failure audit; never raises for missing robot/owner."""
+    if not app.config.get("ACTION_LOG_AUDIT_LOGIN_FAILURES"):
+        return
+
+    robot_owner, _ = parse_robot_username(auth_username)
+    try:
+        performer = model.user.lookup_robot(auth_username)
+    except (User.DoesNotExist, model.InvalidRobotException):
+        # lookup_robot maps missing robots to InvalidRobotException.
+        performer = None
+
+    # get_user_or_org covers user and org namespaces; missing owner -> None so
+    # log_action uses the service-account branch instead of User.get raising.
+    owner = model.user.get_user_or_org(robot_owner)
+    log_action(
+        "login_failure",
+        owner.username if owner else None,
+        {
+            "type": "v2auth",
+            "kind": "robot",
+            "robot": auth_username,
+            "username": robot_owner,
+            "useragent": request.user_agent.string,
+            "message": message,
+        },
+        performer=performer,
+    )
+
+
 def validate_credentials(auth_username, auth_password_or_token):
     """
     Validates a pair of auth username and password/token credentials.
@@ -164,6 +194,15 @@ def validate_credentials(auth_username, auth_password_or_token):
                         )
                     return mark_robot_api_credential_used(result), CredentialKind.robot
 
+                # Registry bearer JWTs use access as a list. Do not fall through to
+                # verify_robot (password path). Raise so ACTION_LOG_AUDIT_LOGIN_FAILURES
+                # still records login_failure via the handler below. Authoritative
+                # checks also live in verify_robot_jwt_token for direct callers.
+                if decoded and isinstance(decoded.get("access"), list):
+                    raise model.InvalidRobotCredentialException(
+                        "Registry token cannot be used as robot password"
+                    )
+
             robot = model.user.verify_robot(auth_username, auth_password_or_token, instance_keys)
             assert robot
             logger.debug("Successfully validated credentials for robot %s", auth_username)
@@ -174,26 +213,7 @@ def validate_credentials(auth_username, auth_password_or_token):
             logger.debug(
                 "Tried to use the robot %s for a disabled user: %s", robot_name, robot_owner
             )
-
-            if app.config.get("ACTION_LOG_AUDIT_LOGIN_FAILURES"):
-                try:
-                    performer = model.user.lookup_robot(auth_username)
-                except User.DoesNotExist:
-                    performer = None
-
-                log_action(
-                    "login_failure",
-                    robot_owner,
-                    {
-                        "type": "v2auth",
-                        "kind": "robot",
-                        "robot": auth_username,
-                        "username": robot_owner,
-                        "useragent": request.user_agent.string,
-                        "message": str(dre),
-                    },
-                    performer=performer,
-                )
+            _log_robot_login_failure(auth_username, str(dre))
 
             return (
                 ValidateResult(AuthKind.credentials, error_message=str(dre)),
@@ -201,28 +221,7 @@ def validate_credentials(auth_username, auth_password_or_token):
             )
         except (model.InvalidRobotCredentialException, InvalidTokenError) as ire:
             logger.debug("Failed to validate credentials for robot %s: %s", auth_username, ire)
-
-            if app.config.get("ACTION_LOG_AUDIT_LOGIN_FAILURES"):
-                robot_owner, _ = parse_robot_username(auth_username)
-
-                try:
-                    performer = model.user.lookup_robot(auth_username)
-                except User.DoesNotExist:
-                    performer = None
-
-                log_action(
-                    "login_failure",
-                    robot_owner,
-                    {
-                        "type": "v2auth",
-                        "kind": "robot",
-                        "robot": auth_username,
-                        "username": robot_owner,
-                        "useragent": request.user_agent.string,
-                        "message": str(ire),
-                    },
-                    performer=performer,
-                )
+            _log_robot_login_failure(auth_username, str(ire))
 
             return (
                 ValidateResult(AuthKind.credentials, error_message=str(ire)),
@@ -236,24 +235,7 @@ def validate_credentials(auth_username, auth_password_or_token):
                     "Tried to use the robot %s for a non-existing user: %s", auth_username, ire
                 )
 
-            if app.config.get("ACTION_LOG_AUDIT_LOGIN_FAILURES"):
-                robot_owner, _ = parse_robot_username(auth_username)
-
-                # need to get the owner here in case it wasn't found due to a non-existing user
-                owner = model.user.get_nonrobot_user(robot_owner)
-
-                log_action(
-                    "login_failure",
-                    owner.username if owner else None,
-                    {
-                        "type": "v2auth",
-                        "kind": "robot",
-                        "robot": auth_username,
-                        "username": robot_owner,
-                        "useragent": request.user_agent.string,
-                        "message": str(ire),
-                    },
-                )
+            _log_robot_login_failure(auth_username, str(ire))
 
             return (
                 ValidateResult(AuthKind.credentials, error_message=str(ire)),
