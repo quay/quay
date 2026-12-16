@@ -4,7 +4,6 @@ import {
   Spinner,
   Content,
   ContentVariants,
-  DropdownItem,
 } from '@patternfly/react-core';
 import {
   ExpandableRowContent,
@@ -25,7 +24,7 @@ import {IRobot} from 'src/resources/RobotsResource';
 import {useRecoilState} from 'recoil';
 import {selectedRobotAccountsState} from 'src/atoms/RobotAccountState';
 import {useRobotAccounts} from 'src/hooks/useRobotAccounts';
-import {ReactElement, useState, useRef} from 'react';
+import {useState, useRef} from 'react';
 import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import RobotAccountKebab from './RobotAccountKebab';
 import {useDeleteRobotAccounts} from 'src/hooks/UseDeleteRobotAccount';
@@ -52,6 +51,7 @@ import {AlertVariant, useUI} from 'src/contexts/UIContext';
 import {useQuayConfig} from 'src/hooks/UseQuayConfig';
 import {RobotFederationModal} from 'src/components/modals/RobotFederationModal';
 import {usePaginatedSortableTable} from '../../hooks/usePaginatedSortableTable';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export const RepoPermissionDropdownItems = [
   {
@@ -85,7 +85,6 @@ export default function RobotAccountsList(props: RobotAccountsListProps) {
   const [selectedReposForModalView, setSelectedReposForModalView] =
     useRecoilState(selectedReposState);
   const [isCreateRobotModalOpen, setCreateRobotModalOpen] = useState(false);
-  const [isKebabOpen, setKebabOpen] = useState(false);
   const [isDeleteModalOpen, setDeleteModalOpen] = useState(false);
   const [isTableExpanded, setTableExpanded] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -112,6 +111,7 @@ export default function RobotAccountsList(props: RobotAccountsListProps) {
     useState<boolean>(false);
 
   const {addAlert} = useUI();
+  const isReadOnly = useNamespaceReadOnly(props.organizationName);
   const quayConfig = useQuayConfig();
   const robotsDisallowed = quayConfig?.config?.ROBOTS_DISALLOW === true;
 
@@ -416,7 +416,6 @@ export default function RobotAccountsList(props: RobotAccountsListProps) {
   };
 
   const handleBulkDeleteModalToggle = () => {
-    setKebabOpen(!isKebabOpen);
     setDeleteModalOpen(!isDeleteModalOpen);
     setRobotForDeletion([]);
   };
@@ -446,16 +445,6 @@ export default function RobotAccountsList(props: RobotAccountsListProps) {
       />
     );
   };
-
-  const kebabItems: ReactElement[] = [
-    <DropdownItem
-      key="delete-item"
-      className="red-color"
-      onClick={handleBulkDeleteModalToggle}
-    >
-      Delete
-    </DropdownItem>,
-  ];
 
   const createRobotModal = (
     <CreateRobotAccountModal
@@ -495,7 +484,7 @@ export default function RobotAccountsList(props: RobotAccountsListProps) {
             : 'Either no robot accounts exist yet or you may not have permission to view any. If you have the permissions, you may create robot accounts in this repository.'
         }
         button={
-          !robotsDisallowed ? (
+          !robotsDisallowed && !isReadOnly ? (
             <ToolbarButton
               id=""
               buttonValue="Create robot account"
@@ -545,10 +534,8 @@ export default function RobotAccountsList(props: RobotAccountsListProps) {
           pageModal={createRobotModal}
           isModalOpen={isCreateRobotModalOpen}
           setModalOpen={setCreateRobotModalOpen}
-          hideCreateButton={robotsDisallowed}
-          isKebabOpen={isKebabOpen}
-          setKebabOpen={setKebabOpen}
-          kebabItems={kebabItems}
+          hideCreateButton={robotsDisallowed || isReadOnly}
+          isReadOnly={isReadOnly}
           deleteModal={bulkDeleteRobotAccountModal}
           deleteKebabIsOpen={isDeleteModalOpen}
           setDeleteModalOpen={setDeleteModalOpen}
@@ -580,13 +567,16 @@ export default function RobotAccountsList(props: RobotAccountsListProps) {
           isModalOpen={isReposModalOpen}
           setIsModalOpen={setReposModalOpen}
           onClose={onReposModalClose}
-          title="Set repository permissions"
+          title={
+            isReadOnly ? 'Repository permissions' : 'Set repository permissions'
+          }
           showFooter={true}
-          showSave={showRepoModalSave}
+          showSave={!isReadOnly && showRepoModalSave}
           onSave={onRepoModalSave}
           Component={
             <RobotRepositoryPermissions
               robotAccount={robotForModalView}
+              isReadOnly={isReadOnly}
               namespace={props.organizationName}
               RepoPermissionDropdownItems={RepoPermissionDropdownItems}
               repos={robotRepos}
@@ -676,7 +666,8 @@ export default function RobotAccountsList(props: RobotAccountsListProps) {
                       onSelect: (_event, isSelecting) =>
                         onSelectRobot(robotAccount, rowIndex, isSelecting),
                       isSelected: isRobotAccountSelected(robotAccount),
-                      isDisabled: !isRobotAccountSelectable(robotAccount),
+                      isDisabled:
+                        isReadOnly || !isRobotAccountSelectable(robotAccount),
                     }}
                   />
                   <Td dataLabel={RobotAccountColumnNames.robotAccountName}>
@@ -699,18 +690,20 @@ export default function RobotAccountsList(props: RobotAccountsListProps) {
                     {formatDate(robotAccount.created)}
                   </Td>
                   <Td data-label="kebab">
-                    <RobotAccountKebab
-                      robotAccount={robotAccount}
-                      namespace={props.organizationName}
-                      setError={setErr}
-                      deleteModal={bulkDeleteRobotAccountModal}
-                      deleteKebabIsOpen={isDeleteModalOpen}
-                      setDeleteModalOpen={setDeleteModalOpen}
-                      setSelectedRobotAccount={setRobotForDeletion}
-                      onSetRepoPermsClick={fetchReposModal}
-                      robotAccountRepos={robotAccount.repositories}
-                      onSetRobotFederationClick={robotFederationModal}
-                    />
+                    {!isReadOnly && (
+                      <RobotAccountKebab
+                        robotAccount={robotAccount}
+                        namespace={props.organizationName}
+                        setError={setErr}
+                        deleteModal={bulkDeleteRobotAccountModal}
+                        deleteKebabIsOpen={isDeleteModalOpen}
+                        setDeleteModalOpen={setDeleteModalOpen}
+                        setSelectedRobotAccount={setRobotForDeletion}
+                        onSetRepoPermsClick={fetchReposModal}
+                        robotAccountRepos={robotAccount.repositories}
+                        onSetRobotFederationClick={robotFederationModal}
+                      />
+                    )}
                   </Td>
                 </Tr>
                 {robotAccount.description ? (

@@ -23,6 +23,8 @@ import {AlertVariant, useUI} from 'src/contexts/UIContext';
 import Alerts from 'src/routes/Alerts';
 import MarketplaceDetails from './MarketplaceDetails';
 
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
+
 type BillingInformationProps = {
   organizationName: string;
 };
@@ -30,6 +32,7 @@ type BillingInformationProps = {
 export const BillingInformation = (props: BillingInformationProps) => {
   const organizationName = props.organizationName;
   const {user} = useCurrentUser();
+  const isReadOnly = useNamespaceReadOnly(organizationName);
   const {addAlert} = useUI();
   const {
     updateUser,
@@ -183,6 +186,7 @@ export const BillingInformation = (props: BillingInformationProps) => {
           label="Send receipts via email"
           aria-label="Send receipts via email"
           isChecked={invoiceEmail}
+          isDisabled={isReadOnly}
           onChange={() => {
             setTouched(true);
             setInvoiceEmail(!invoiceEmail);
@@ -193,6 +197,7 @@ export const BillingInformation = (props: BillingInformationProps) => {
         <TextInput
           type="email"
           id="billing-settings-invoice-email"
+          isDisabled={isReadOnly}
           data-testid="billing-invoice-email"
           value={invoiceEmailAddress}
           onChange={(_, val) => {
@@ -223,6 +228,7 @@ export const BillingInformation = (props: BillingInformationProps) => {
       <MarketplaceDetails
         organizationName={props.organizationName}
         updateTotalPrivate={addMarketplacePrivate}
+        isReadOnly={isReadOnly}
       />
 
       <ActionGroup>
@@ -235,7 +241,7 @@ export const BillingInformation = (props: BillingInformationProps) => {
             id="save-billing-settings"
             data-testid="billing-save-button"
             isLoading={updateLoading}
-            isDisabled={!touched || validated == 'error'}
+            isDisabled={isReadOnly || !touched || validated == 'error'}
             onClick={async (e) => {
               e.preventDefault();
               if (!isUserOrganization) {

@@ -41,6 +41,7 @@ import {getCookie, setPermanentCookie} from 'src/libs/cookieUtils';
 import {useDeleteAccount} from 'src/hooks/UseDeleteAccount';
 import {FormTextInput} from 'src/components/forms/FormTextInput';
 import {FormCheckbox} from 'src/components/forms/FormCheckbox';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 // Form data interface for react-hook-form
 interface GeneralSettingsFormData {
@@ -57,6 +58,7 @@ type GeneralSettingsProps = {
 };
 
 export const GeneralSettings = (props: GeneralSettingsProps) => {
+  const isReadOnly = useNamespaceReadOnly(props.organizationName);
   const quayConfig = useQuayConfig();
   const [timeMachineOptions, setTimeMachineOptions] = useState<{
     [key: string]: string;
@@ -333,6 +335,7 @@ export const GeneralSettings = (props: GeneralSettingsProps) => {
   const hasActiveBilling = false; // Placeholder for now
 
   const onSubmit = async (data: GeneralSettingsFormData) => {
+    if (isReadOnly) return;
     try {
       if (!isUserOrganization) {
         // Update organization settings
@@ -613,12 +616,12 @@ export const GeneralSettings = (props: GeneralSettingsProps) => {
           variant="primary"
           type="submit"
           onClick={handleSubmit(onSubmit)}
-          isDisabled={!isDirty || !isValid}
+          isDisabled={!isDirty || !isValid || isReadOnly}
         >
           Save
         </Button>
 
-        {canShowDelete && (
+        {canShowDelete && !isReadOnly && (
           <>
             {hasActiveBilling ? (
               <Flex alignItems={{default: 'alignItemsCenter'}}>

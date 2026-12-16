@@ -16,10 +16,13 @@ import {SearchState} from 'src/components/toolbar/SearchTypes';
 import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import {TrashIcon} from '@patternfly/react-icons';
 import type {IOAuthApplication} from 'src/resources/OAuthApplicationTypes';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 const OAuthApplicationsToolbar: React.FC<OAuthApplicationsToolbarProps> = (
   props,
 ): React.ReactElement => {
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
+
   const handleSearchChange = (searchState) => {
     props.setSearch(searchState);
     props.setPage(1);
@@ -50,27 +53,31 @@ const OAuthApplicationsToolbar: React.FC<OAuthApplicationsToolbarProps> = (
             />
           </FlexItem>
         </Flex>
-        <Button
-          onClick={props.handleCreateModalToggle}
-          data-testid="create-oauth-application-button"
-        >
-          Create OAuth Application
-        </Button>
-        <Conditional if={props.selectedItems?.length !== 0}>
-          <ToolbarItem>
-            <Button
-              style={{paddingBottom: '0px'}}
-              icon={
-                <Icon size="lg">
-                  <TrashIcon />
-                </Icon>
-              }
-              variant="plain"
-              onClick={props.handleBulkDeleteModalToggle}
-              data-testid="default-perm-bulk-delete-icon"
-            />
-          </ToolbarItem>
-        </Conditional>
+        {!isReadOnly && (
+          <Button
+            onClick={props.handleCreateModalToggle}
+            data-testid="create-oauth-application-button"
+          >
+            Create OAuth Application
+          </Button>
+        )}
+        {!isReadOnly && (
+          <Conditional if={props.selectedItems?.length !== 0}>
+            <ToolbarItem>
+              <Button
+                style={{paddingBottom: '0px'}}
+                icon={
+                  <Icon size="lg">
+                    <TrashIcon />
+                  </Icon>
+                }
+                variant="plain"
+                onClick={props.handleBulkDeleteModalToggle}
+                data-testid="default-perm-bulk-delete-icon"
+              />
+            </ToolbarItem>
+          </Conditional>
+        )}
         <ToolbarPagination
           itemsList={props.allItems}
           perPage={props.perPage}
@@ -84,6 +91,7 @@ const OAuthApplicationsToolbar: React.FC<OAuthApplicationsToolbarProps> = (
 };
 
 interface OAuthApplicationsToolbarProps {
+  orgName: string;
   selectedItems: IOAuthApplication[];
   deSelectAll: () => void;
   allItems: IOAuthApplication[];

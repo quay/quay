@@ -122,6 +122,7 @@ export interface CreateUserResponse {
 }
 
 export interface CurrentUserResponse {
+  global_readonly_super_user?: boolean;
   username: string;
   organizations: Array<{
     name: string;

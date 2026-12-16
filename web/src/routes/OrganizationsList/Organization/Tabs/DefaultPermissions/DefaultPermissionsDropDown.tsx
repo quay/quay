@@ -13,10 +13,12 @@ import {
 import {repoPermissions} from './DefaultPermissionsList';
 import {AlertVariant, useUI} from 'src/contexts/UIContext';
 import {titleCase} from 'src/libs/utils';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export default function DefaultPermissionsDropDown(
   props: DefaultPermissionsDropdownProps,
 ) {
+  const isReadOnly = useNamespaceReadOnly(props.orgName);
   const [isOpen, setIsOpen] = useState(false);
   const {addAlert} = useUI();
 
@@ -53,6 +55,7 @@ export default function DefaultPermissionsDropDown(
           ref={toggleRef}
           onClick={() => setIsOpen(!isOpen)}
           isExpanded={isOpen}
+          isDisabled={isReadOnly}
           data-testid={`${props.defaultPermission.createdBy}-permission-dropdown-toggle`}
         >
           {titleCase(props.defaultPermission.permission)}

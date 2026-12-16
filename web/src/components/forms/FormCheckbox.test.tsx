@@ -9,10 +9,12 @@ type TestForm = {
 function TestWrapper({
   defaultValue = false,
   description,
+  isDisabled,
   customOnChange,
 }: {
   defaultValue?: boolean;
   description?: string;
+  isDisabled?: boolean;
   customOnChange?: (checked: boolean, onChange: (v: boolean) => void) => void;
 }) {
   const {control} = useForm<TestForm>({
@@ -24,6 +26,7 @@ function TestWrapper({
       control={control}
       label="Enable feature"
       description={description}
+      isDisabled={isDisabled}
       customOnChange={customOnChange}
     />
   );
@@ -52,6 +55,14 @@ describe('FormCheckbox', () => {
     expect(checkbox).toBeChecked();
     await userEvent.click(checkbox);
     expect(checkbox).not.toBeChecked();
+  });
+
+  it('preserves the configured value when disabled', async () => {
+    render(<TestWrapper defaultValue isDisabled />);
+    const checkbox = screen.getByRole('checkbox');
+    expect(checkbox).toBeDisabled();
+    await userEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
   });
 
   it('renders description text when provided', () => {

@@ -54,7 +54,7 @@ function baseProps() {
     kebabItems: [],
     updateModifiedRepoPerms: vi.fn(),
     deleteKebabIsOpen: false,
-    deleteModal: () => ({}),
+    deleteModal: () => <></>,
     setDeleteModalOpen: vi.fn(),
     isSetRepoPermModalOpen: false,
     setRepoPermModal: {},
@@ -65,6 +65,7 @@ function baseProps() {
     expandTable: vi.fn(),
     collapseTable: vi.fn(),
     org: 'org',
+    orgName: 'org',
     repo: 'repo',
   };
 }
