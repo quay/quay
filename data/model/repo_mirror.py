@@ -119,21 +119,6 @@ def claim_mirror(mirror):
         )
 
 
-def mirror_claim_superseded(mirror):
-    """Check ownership after expiry before doing more work on a long-running sync."""
-    if mirror.sync_expiration_date is None or mirror.sync_expiration_date > datetime.utcnow():
-        return False
-
-    return (
-        not RepoMirrorConfig.select()
-        .where(
-            RepoMirrorConfig.id == mirror.id,
-            RepoMirrorConfig.sync_transaction_id == mirror.sync_transaction_id,
-        )
-        .exists()
-    )
-
-
 @contextmanager
 def locked_mirror_claim(mirror):
     """Yield whether this worker still owns the claim, locking it for one tag mutation."""
@@ -333,10 +318,22 @@ def update_sync_status_to_sync_now(mirror):
 
 
 def check_repo_mirror_sync_status(mirror):
-    """
-    Returns the current sync status for a given mirror configuration.
-    """
-    return RepoMirrorConfig.get(RepoMirrorConfig.id == mirror.id).sync_status
+    """Return this claim's status, or None if the claim was replaced or removed."""
+    current = (
+        RepoMirrorConfig.select(RepoMirrorConfig.sync_status, RepoMirrorConfig.sync_transaction_id)
+        .where(RepoMirrorConfig.id == mirror.id)
+        .first()
+    )
+    if current is None:
+        return None
+
+    # Cancellation rotates the transaction ID too. A subsequent Sync Now can
+    # replace the claim before the old worker's local expiration time.
+    if current.sync_status == RepoMirrorStatus.CANCEL:
+        return RepoMirrorStatus.CANCEL
+    if current.sync_transaction_id != mirror.sync_transaction_id:
+        return None
+    return current.sync_status
 
 
 def update_sync_status_to_cancel(mirror):

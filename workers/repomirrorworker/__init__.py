@@ -44,7 +44,6 @@ from data.model.repo_mirror import (
     check_repo_mirror_sync_status,
     claim_mirror,
     locked_mirror_claim,
-    mirror_claim_superseded,
     release_mirror,
 )
 from data.model.user import retrieve_robot_token
@@ -195,6 +194,19 @@ class PreemptedException(Exception):
     """
     Exception raised if another worker analyzed the image before this worker was able to do so.
     """
+
+
+class MirrorCancelledException(Exception):
+    """The repository mirror was explicitly cancelled."""
+
+
+def _require_mirror_claim(mirror):
+    """Stop before starting another write if this worker has lost ownership."""
+    status = check_repo_mirror_sync_status(mirror)
+    if status == RepoMirrorStatus.CANCEL:
+        raise MirrorCancelledException
+    if status != RepoMirrorStatus.SYNCING:
+        raise PreemptedException
 
 
 class RepoMirrorSkopeoException(Exception):
@@ -436,8 +448,7 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
             )
 
         for tag_index, tag in enumerate(tags):
-            if mirror_claim_superseded(mirror):
-                raise PreemptedException
+            _require_mirror_claim(mirror)
 
             src_image = "docker://%s:%s" % (mirror.external_reference, tag)
             dest_image = "docker://%s/%s/%s:%s" % (
@@ -481,15 +492,6 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 repository=repository_name,
             ).set(remaining_tags)
 
-            if check_repo_mirror_sync_status(mirror) == RepoMirrorStatus.CANCEL:
-                logger.info(
-                    "Sync cancelled on repo %s/%s.",
-                    mirror.repository.namespace_user.username,
-                    mirror.repository.name,
-                )
-                overall_status = RepoMirrorStatus.CANCEL
-                break
-
             if not result.success:
                 overall_status = RepoMirrorStatus.FAIL
                 failed_tags.append(tag)
@@ -520,10 +522,12 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 )
                 logger.info("Source '%s' successful sync." % src_image)
 
-        if overall_status != RepoMirrorStatus.CANCEL:
-            if mirror_claim_superseded(mirror):
-                raise PreemptedException
-            delete_obsolete_tags(mirror, tags)
+        _require_mirror_claim(mirror)
+        delete_obsolete_tags(mirror, tags)
+
+    except MirrorCancelledException:
+        logger.info("Sync cancelled on repo %s/%s.", namespace, repository_name)
+        overall_status = RepoMirrorStatus.CANCEL
 
     except PreemptedException:
         overall_status = RepoMirrorStatus.FAIL
@@ -584,7 +588,7 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
             )
 
             # A replacement worker may already have pushed new tags.
-            if not mirror_claim_superseded(mirror):
+            if check_repo_mirror_sync_status(mirror) == RepoMirrorStatus.SYNCING:
                 if app.config.get("REPO_MIRROR_ROLLBACK", False):
                     rollback(mirror, now_ms)
                 else:
@@ -887,6 +891,8 @@ def push_sparse_manifest_list(mirror, tag, manifest_bytes, media_type):
             # Fall back to basic auth if token exchange fails
             auth = (robot_username, robot_token)
 
+        # Token exchange can outlast a cancellation and restart.
+        _require_mirror_claim(mirror)
         response = requests.put(
             url,
             data=(
@@ -1014,6 +1020,7 @@ def copy_filtered_architectures(skopeo, mirror, tag, architecture_filter, verbos
             return SkopeoResults(True, [], "", "")
 
         logger.info("Image %s matches architecture filter (%s), copying", src_image_tag, image_arch)
+        _require_mirror_claim(mirror)
         with database.CloseForLongOperation(app.config):
             result = skopeo.copy(
                 src_image_tag,
@@ -1072,6 +1079,7 @@ def copy_filtered_architectures(skopeo, mirror, tag, architecture_filter, verbos
         arch = entry.get("platform", {}).get("architecture", "unknown")
         logger.info("Copying architecture %s (%s)", arch, digest)
 
+        _require_mirror_claim(mirror)
         with database.CloseForLongOperation(app.config):
             result = skopeo.copy_by_digest(
                 f"{src_image_base}@{digest}",
