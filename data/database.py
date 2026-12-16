@@ -22,7 +22,6 @@ from cachetools.func import lru_cache
 from peewee import *
 from peewee import Function, __exception_wrapper__  # type: ignore
 from playhouse.pool import (
-    MaxConnectionsExceeded,
     PooledDatabase,
     PooledMySQLDatabase,
     PooledPostgresqlDatabase,
@@ -75,6 +74,11 @@ DEFAULT_DB_KEEPALIVES_INTERVAL = 10  # seconds between unanswered probes
 # Number of probes that can be unanswered before the connection is dropped
 DEFAULT_DB_KEEPALIVES_COUNT = 3
 
+# Seconds to wait for a free pooled connection
+DEFAULT_DB_POOL_WAIT_TIMEOUT = 10
+
+# Seconds to wait for a free replica connection before using the primary
+DEFAULT_DB_REPLICA_POOL_WAIT_TIMEOUT = 1
 
 # IMAGE_NOT_SCANNED_ENGINE_VERSION is the version found in security_indexed_engine when the
 # image has not yet been scanned.
@@ -464,41 +468,6 @@ class ObservableDatabase:
 class ObservablePooledDatabase(ObservableDatabase):
     """Wrapper around Peewee's PooledDatabase class for observability."""
 
-    def _connect(self, _retry_count=0):
-        """
-        Override internal connection method to validate connection availability
-        from the connection pool.
-        Liveness of reused connections is provided through Peewee's
-        PooledDatabase._is_closed(), so the connection is not probed again here. This
-        saves us one round trip towards the database.
-        """
-        # Limit retries to prevent long delays in high-concurrency scenarios
-        # With 50+ concurrent requests, we want individual requests to fail faster
-        # rather than each one retrying 20+ times
-        max_retries = 7
-        if _retry_count >= max_retries:
-            raise OperationalError(
-                f"Unable to obtain healthy connection after {max_retries} attempts"
-            )
-
-        try:
-            return super(ObservablePooledDatabase, self)._connect()
-        except MaxConnectionsExceeded:
-            # Pool exhausted - wait with exponential backoff before retrying
-            # Base delay: 10ms, max delay: 200ms to prevent long waits
-            delay = min(0.01 * (2**_retry_count), 0.2)
-
-            # Add jitter to prevent thundering herd (±25% randomization)
-            jitter = delay * (0.75 + uniform(0, 0.5))
-            logger.debug(
-                "Connection pool exhausted (attempt %d/%d), retrying after %.3fs",
-                _retry_count + 1,
-                max_retries,
-                jitter,
-            )
-            time.sleep(jitter)
-            return self._connect(_retry_count=_retry_count + 1)
-
     def connect(self, reuse_if_open=False):
         ret = super(ObservablePooledDatabase, self).connect(reuse_if_open)
         db_pooled_connections_in_use.set(len(self._in_use))
@@ -579,11 +548,18 @@ def _db_from_url(
         driver = drivers.pooled_driver
         db_kwargs["stale_timeout"] = db_kwargs.get("stale_timeout", None)
         db_kwargs["max_connections"] = db_kwargs.get("max_connections", None)
+        if is_read_replica:
+            # wait a short while for a replica to produce a healthy connection, if there is no
+            # connection after the wait time, fall back to the primary instance
+            db_kwargs["timeout"] = DEFAULT_DB_REPLICA_POOL_WAIT_TIMEOUT
+        else:
+            db_kwargs.setdefault("timeout", DEFAULT_DB_POOL_WAIT_TIMEOUT)
         logger.info(
-            "Connection pooling enabled for %s; stale timeout: %s; max connection count: %s",
+            "Connection pooling enabled for %s; stale timeout: %s; max connection count: %s, wait timeout: %s",
             parsed_url.drivername,
             db_kwargs["stale_timeout"],
             db_kwargs["max_connections"],
+            db_kwargs["timeout"],
         )
 
     else:

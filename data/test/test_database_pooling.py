@@ -1,3 +1,6 @@
+import os
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -38,51 +41,66 @@ class TestObservablePooledDatabase:
             mock_conn.close.assert_not_called()
             mock_conn.cursor.assert_not_called()
 
-    def test_connect_handles_pool_exhaustion_with_backoff(self):
-        """Test that MaxConnectionsExceeded triggers exponential backoff retry."""
-        db = _TestPooledDB(":memory:")
 
-        # Mock fresh connection that passes liveness check
-        fresh_conn = MagicMock()
-
-        # First two calls raise MaxConnectionsExceeded, third succeeds
-        with patch.object(
-            PooledSqliteDatabase,
-            "_connect",
-            side_effect=[
-                MaxConnectionsExceeded("Pool exhausted"),
-                MaxConnectionsExceeded("Pool exhausted"),
-                fresh_conn,
-            ],
-        ):
-            # Mock time.sleep to verify backoff is happening
-            with patch("data.database.time.sleep") as mock_sleep:
-                result = db._connect()
-
-                # Verify sleep was called for backoff (2 times for 2 failures)
-                assert mock_sleep.call_count == 2
-
-                # Verify delays are increasing (exponential backoff)
-                calls = mock_sleep.call_args_list
-                delay1 = calls[0][0][0]
-                delay2 = calls[1][0][0]
-                assert delay2 > delay1  # Second delay should be longer
-
-                # Verify fresh connection is eventually returned
-                assert result == fresh_conn
-
-    def test_connect_raises_after_max_retries(self):
+class TestPoolWait:
+    @staticmethod
+    def _hold_connection(db):
         """
-        Verifies that _connect raises an exception if the max number of retries has been
-        reached. This happens when the pool is permanently exhausted.
+        Takes the only connection in the pool from another thread and keeps it until
+        the returned event is set.
         """
-        db = _TestPooledDB(":memory:")
+        taken, released = threading.Event(), threading.Event()
 
-        with patch.object(
-            PooledSqliteDatabase, "_connect", side_effect=MaxConnectionsExceeded("Pool exhausted")
-        ):
-            with patch("data.database.time.sleep") as mock_sleep:
-                with pytest.raises(OperationalError, match="Unable to obtain"):
-                    db._connect()
+        def hold():
+            db.connect()
+            taken.set()
+            released.wait(10)
+            db.close()
 
-        assert mock_sleep.call_count == 7
+        holder = threading.Thread(target=hold, daemon=True)
+        holder.start()
+        assert taken.wait(5)
+        return holder, released
+
+    def test_connect_waits_for_returned_connection(self, tmp_path):
+        """
+        Verifies that a full pool makes the caller wait, and that the caller gets
+        the connection once it is returned.
+        """
+        path = os.path.join(tmp_path, "pool.db")
+
+        db = _TestPooledDB(path, max_connections=1, timeout=5, check_same_thread=False)
+        holder, released = self._hold_connection(db)
+        timer = threading.Timer(0.3, released.set)
+        timer.start()
+
+        start = time.monotonic()
+        try:
+            db.connect()
+            waited = time.monotonic() - start
+            assert 0.2 <= waited < 4
+            assert db.execute_sql("SELECT 1").fetchone() == (1,)
+        finally:
+            released.set()
+            holder.join()
+            db.close_all()
+
+    def test_connect_raises_after_wait_timeout(self, tmp_path):
+        """
+        Verifies that the wait is bounded if no connection is ever returned.
+        """
+        path = os.path.join(tmp_path, "pool.db")
+
+        db = _TestPooledDB(path, max_connections=1, timeout=0.3)
+
+        holder, released = self._hold_connection(db)
+
+        start = time.monotonic()
+        try:
+            with pytest.raises(MaxConnectionsExceeded):
+                db.connect()
+            assert time.monotonic() - start >= 0.2
+        finally:
+            released.set()
+            holder.join(5)
+            db.close_all()

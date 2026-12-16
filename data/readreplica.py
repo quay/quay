@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from typing import Any, Type, TypeVar
 
 from peewee import SENTINEL, Model, ModelSelect, OperationalError, Proxy
+from playhouse.pool import MaxConnectionsExceeded
 
 from data.decorators import is_deprecated_model
 
@@ -95,7 +96,7 @@ class AutomaticFailoverWrapper(object):
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug("Using read replica %s for query: %.200s", self._replica_label(), sql)
             return self._primary_db.execute_sql(sql, params)
-        except OperationalError as ex:
+        except (OperationalError, MaxConnectionsExceeded) as ex:
             if self._fallback_db is not None:
                 label = self._replica_label()
                 warn, suppressed = _should_warn(label)
