@@ -11,7 +11,7 @@ Project Quay strives to follow these principles at all times:
 * Accountability - The Quay community is accountable
   * to our users to deliver the best software possible
   * to the project to ensure each Contributor and Maintainer carries out their duties to the best of their abilities
-  * to itself to ensure the Quay remains a project where indviduals can be passionate about contributing their time and energy
+  * to itself to ensure the Quay remains a project where individuals can be passionate about contributing their time and energy
 
 ## Maintainers
 
@@ -31,7 +31,7 @@ A Maintainer may decide they are no longer interested in or able to carry out th
 
 ## Contributors
 
-Anyone can be a Contributor to Project Quay.  No special approval is required- simply go through our Getting Started guide, fork one of our repositories and submit a PR.  All types of conributions will be welcome, whether it is through bug reports via JIRA, code, or documentation. 
+Anyone can be a Contributor to Project Quay.  No special approval is required- simply go through our Getting Started guide, fork one of our repositories and submit a PR.  All types of contributions will be welcome, whether it is through bug reports via JIRA, code, or documentation. 
 
 ## Sub-Projects
 
@@ -43,11 +43,11 @@ Requests for new sub-projects under Project Quay should be raised to the Maintai
 
 Project Quay abides by the [CNCF Code of Conduct](https://github.com/cncf/foundation/blob/master/code-of-conduct.md).
 
-## How Decisons Are Made
+## How Decisions Are Made
 
-Most of the decison making for Project Quay will happen through the regular PR approval process.  We stand by the notion that what exists in the Project Quay repositories are the end result of countless community-driven decisions.
+Most of the decision making for Project Quay will happen through the regular PR approval process.  We stand by the notion that what exists in the Project Quay repositories are the end result of countless community-driven decisions.
 
-When a more complex decision is required, for example a technical issue related to a PR, it is expected that involved parties will resolve the dispute in a respectful and efficent manner.  If the dispute cannot be resolved between the involved parties then the Maintainers will review the dispute and come to an agreement via majority vote amongst themselves.  All decision making should be tracked via a JIRA issue and performed transparently via the Project Quay communications channels.
+When a more complex decision is required, for example a technical issue related to a PR, it is expected that involved parties will resolve the dispute in a respectful and efficient manner.  If the dispute cannot be resolved between the involved parties then the Maintainers will review the dispute and come to an agreement via majority vote amongst themselves.  All decision making should be tracked via a JIRA issue and performed transparently via the Project Quay communications channels.
 
 ## Project Quay Releases
 
