@@ -5,6 +5,11 @@ import re
 import jinja2
 import yaml
 
+try:
+    from . import service_gating
+except ImportError:
+    import service_gating  # type: ignore[import,no-redef]
+
 QUAYPATH = os.getenv("QUAYPATH", ".")
 QUAYDIR = os.getenv("QUAYDIR", "/")
 QUAYCONF_DIR = os.getenv("QUAYCONF", os.path.join(QUAYDIR, QUAYPATH, "conf"))
@@ -140,6 +145,17 @@ def generate_server_config(config):
     default_keepalive_timeout = int(config.get("DEFAULT_NGINX_KEEPALIVE_TIMEOUT", 5))
     keepalive_timeout = int(config.get("NGINX_KEEPALIVE_TIMEOUT", 0))
 
+    effective = service_gating.resolve_effective_config(config)
+    if effective is None:
+        # gating failed, so start all workers as a safe fallback
+        secscan_enabled = True
+        secscan_notifications_enabled = True
+        proxy_cache_enabled = True
+    else:
+        secscan_enabled = service_gating.secscan_enabled(effective)
+        secscan_notifications_enabled = service_gating.secscan_notifications_enabled(effective)
+        proxy_cache_enabled = service_gating.proxy_cache_enabled(effective)
+
     # Get default UI setting from config
     default_ui = config.get("DEFAULT_UI", "react").lower()
     # Validate against allowed values
@@ -164,6 +180,9 @@ def generate_server_config(config):
         enable_alb_health_check=enable_alb_health_check,
         default_keepalive_timeout=default_keepalive_timeout,
         keepalive_timeout=keepalive_timeout,
+        secscan_enabled=secscan_enabled,
+        secscan_notifications_enabled=secscan_notifications_enabled,
+        proxy_cache_enabled=proxy_cache_enabled,
     )
 
 
