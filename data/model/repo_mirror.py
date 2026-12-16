@@ -1,4 +1,5 @@
 import re
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from jsonschema import ValidationError
@@ -12,6 +13,7 @@ from data.database import (
     Repository,
     RepositoryState,
     User,
+    db_for_update,
     db_transaction,
     uuid_generator,
 )
@@ -130,6 +132,19 @@ def mirror_claim_superseded(mirror):
         )
         .exists()
     )
+
+
+@contextmanager
+def locked_mirror_claim(mirror):
+    """Yield whether this worker still owns the claim, locking it for one tag mutation."""
+    with db_transaction():
+        claim = RepoMirrorConfig.select(RepoMirrorConfig.id).where(
+            RepoMirrorConfig.id == mirror.id,
+            RepoMirrorConfig.sync_transaction_id == mirror.sync_transaction_id,
+            RepoMirrorConfig.sync_status == RepoMirrorStatus.SYNCING,
+        )
+        # A takeover updates this row and must wait until the tag write commits.
+        yield db_for_update(claim).first() is not None
 
 
 def release_mirror(mirror, sync_status):

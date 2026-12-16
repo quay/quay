@@ -43,6 +43,7 @@ from data.model.org_mirror import (
 from data.model.repo_mirror import (
     check_repo_mirror_sync_status,
     claim_mirror,
+    locked_mirror_claim,
     mirror_claim_superseded,
     release_mirror,
 )
@@ -519,9 +520,10 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 )
                 logger.info("Source '%s' successful sync." % src_image)
 
-        if mirror_claim_superseded(mirror):
-            raise PreemptedException
-        delete_obsolete_tags(mirror, tags)
+        if overall_status != RepoMirrorStatus.CANCEL:
+            if mirror_claim_superseded(mirror):
+                raise PreemptedException
+            delete_obsolete_tags(mirror, tags)
 
     except PreemptedException:
         overall_status = RepoMirrorStatus.FAIL
@@ -740,32 +742,17 @@ def rollback(
         tags = [tag for tag in tags if tag.name in tag_names]
 
     for tag in tags:
-        logger.debug("Repo mirroring rollback tag '%s'" % tag)
+        with locked_mirror_claim(mirror) as owned:
+            if not owned:
+                return
 
-        # If the tag has an end time, it was either deleted or moved.
-        if tag.lifetime_end_ms:
-            #  If a future entry exists with a start time equal to the end time for this tag,
-            # then the action was a move, rather than a delete and a create.
-            tag_list = list(
-                filter(
-                    lambda t: tag != t
-                    and tag.name == t.name
-                    and tag.lifetime_end_ms
-                    and t.lifetime_start_ms == tag.lifetime_end_ms,
-                    tags,
-                )
-            )
-            if len(tag_list) > 0:
-                logger.debug("Repo mirroring rollback revert tag '%s'" % tag)
+            if tag.lifetime_end_ms:
+                # Both a move and a deletion restore the previous manifest.
+                logger.debug("Repo mirroring rollback restore tag '%s'", tag.name)
                 retarget_tag(tag.name, tag.manifest._db_id, is_reversion=True)
-            else:
-                logger.debug("Repo mirroring recreate tag '%s'" % tag)
-                retarget_tag(tag.name, tag.manifest._db_id, is_reversion=True)
-
-        #  If the tag has a start time, it was created.
-        elif tag.lifetime_start_ms:
-            logger.debug("Repo mirroring rollback delete tag '%s'" % tag)
-            delete_tag(mirror.repository, tag.name)
+            elif tag.lifetime_start_ms:
+                logger.debug("Repo mirroring rollback delete tag '%s'", tag.name)
+                delete_tag(mirror.repository, tag.name)
 
 
 def delete_obsolete_tags(mirror, tags):
@@ -773,8 +760,11 @@ def delete_obsolete_tags(mirror, tags):
     obsolete_tags = list([tag for tag in existing_tags if tag.name not in tags])
 
     for tag in obsolete_tags:
-        logger.debug("Repo mirroring delete obsolete tag '%s'" % tag.name)
-        delete_tag(mirror.repository, tag.name)
+        with locked_mirror_claim(mirror) as owned:
+            if not owned:
+                raise PreemptedException
+            logger.debug("Repo mirroring delete obsolete tag '%s'", tag.name)
+            delete_tag(mirror.repository, tag.name)
 
     return obsolete_tags
 

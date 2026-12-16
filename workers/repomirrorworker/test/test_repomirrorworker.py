@@ -9,6 +9,7 @@ import pytest
 
 from data.database import Manifest, RepoMirrorConfig, RepoMirrorStatus
 from data.encryption import DecryptionFailureException
+from data.model.oci.tag import delete_tag
 from data.model.repo_mirror import claim_mirror
 from data.model.test.test_repo_mirroring import create_mirror_repo_robot
 from data.model.user import retrieve_robot_token
@@ -22,8 +23,12 @@ from workers.repomirrorworker import (
     perform_mirror,
     process_mirrors,
     push_sparse_manifest_list,
+    rollback,
 )
 from workers.repomirrorworker.repomirrorworker import RepoMirrorWorker
+from workers.repomirrorworker.test.mirror_test_utils import (
+    alive_tag_names,
+)
 from workers.repomirrorworker.test.mirror_test_utils import (
     assert_skopeo_args as _assert_skopeo_args,
 )
@@ -553,6 +558,32 @@ def test_rollback(
     assert [] == expected_delete_calls
 
 
+@pytest.mark.parametrize("operation", ["cleanup", "rollback_delete", "rollback_restore"])
+def test_superseded_worker_cannot_modify_replacement_tags(initialized_db, app, operation):
+    """After takeover, cleanup and rollback must preserve the new owner's tag changes."""
+    mirror, repo = create_mirror_repo_robot(["*"])
+    with patch("data.model.repo_mirror.MAX_SYNC_DURATION", 0):
+        original = claim_mirror(mirror)
+    replacement = claim_mirror(original)
+    assert replacement is not None
+
+    _create_tag(repo, "new")
+    if operation == "rollback_restore":
+        assert delete_tag(repo.id, "new") is not None
+    replacement_tags = alive_tag_names(repo)
+
+    if operation == "cleanup":
+        with pytest.raises(PreemptedException):
+            delete_obsolete_tags(original, ["latest"])
+    else:
+        rollback(original, since_ms=0)
+
+    assert alive_tag_names(repo) == replacement_tags
+    assert (
+        RepoMirrorConfig.get_by_id(mirror.id).sync_transaction_id == replacement.sync_transaction_id
+    )
+
+
 def test_remove_obsolete_tags(initialized_db):
     """
     As part of the mirror, the set of tags on the remote repository is compared to the local
@@ -563,6 +594,7 @@ def test_remove_obsolete_tags(initialized_db):
 
     mirror, repository = create_mirror_repo_robot(["updated", "created"], repo_name="removed")
 
+    mirror = claim_mirror(mirror)
     _create_tag(repository, "oldtag")
 
     incoming_tags = ["one", "two"]
@@ -2207,10 +2239,11 @@ def test_perform_mirror_cancel_during_sync(mock_check_status, run_skopeo_mock, i
     """
     When cancel is detected during tag sync, mirror is cancelled.
     """
-    mirror, _repo = create_mirror_repo_robot(
+    mirror, repo = create_mirror_repo_robot(
         ["latest"], external_registry_config={"verify_tls": False}
     )
 
+    _create_tag(repo, "keep-on-cancel")
     skopeo_calls = [
         {
             "args": [
@@ -2253,6 +2286,7 @@ def test_perform_mirror_cancel_during_sync(mock_check_status, run_skopeo_mock, i
     assert [] == skopeo_calls
     mirror = RepoMirrorConfig.get_by_id(mirror.id)
     assert mirror.sync_status == RepoMirrorStatus.CANCEL
+    assert alive_tag_names(repo) == ["keep-on-cancel"]
 
 
 # =============================================================================
