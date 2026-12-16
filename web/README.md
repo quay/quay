@@ -58,6 +58,13 @@ To run tests locally:
 - Start the application with `pnpm start`
 - Run the tests with `pnpm run test:e2e`
 
+For the OIDC login audit test, set `PLAYWRIGHT_ACTION_LOG_AUDIT_LOGINS` to match
+the deployment's `ACTION_LOG_AUDIT_LOGINS` setting. It accepts `true` or `false`;
+unset defaults to `true`, as Quay does. Set it to `false` only when the
+deployment disables login auditing: the audit test is reported as skipped, and
+the OIDC login identity test still runs. The test cannot read this setting from
+`/config`.
+
 #### Failure artifacts
 
 On a failed test attempt, in addition to the Playwright trace/screenshot/video,
