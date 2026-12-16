@@ -2,7 +2,11 @@ from contextlib import nullcontext
 
 import pytest
 
-from data.database import _db_from_url
+from data.database import (
+    DEFAULT_DB_POOL_WAIT_TIMEOUT,
+    DEFAULT_DB_REPLICA_POOL_WAIT_TIMEOUT,
+    _db_from_url,
+)
 
 
 @pytest.mark.parametrize(
@@ -95,3 +99,24 @@ def test_mysql_gets_no_tcp_liveness_defaults():
     """
     db = _db_from_url("mysql+pymysql://user:pass@localhost/db", {})
     assert "tcp_user_timeout" not in db.connect_params
+
+
+@pytest.mark.parametrize(
+    ("configured", "is_read_replica", "expected"),
+    [
+        ({}, False, DEFAULT_DB_POOL_WAIT_TIMEOUT),
+        ({"timeout": 3}, False, 3),
+        ({}, True, DEFAULT_DB_REPLICA_POOL_WAIT_TIMEOUT),
+        ({"timeout": 3}, True, DEFAULT_DB_REPLICA_POOL_WAIT_TIMEOUT),
+    ],
+)
+def test_pool_wait_timeout(monkeypatch, configured, is_read_replica, expected):
+    """
+    Verifies that the primary waits for a free connection, while replicas never wait,
+    even if a timeout is configured so that queries fall back to the primary.
+    """
+    monkeypatch.setenv("DB_CONNECTION_POOLING", "true")
+    db = _db_from_url(
+        "postgresql://user:pass@localhost/db", dict(configured), is_read_replica=is_read_replica
+    )
+    assert db._wait_timeout == expected

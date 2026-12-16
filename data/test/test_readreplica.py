@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from peewee import OperationalError
+from playhouse.pool import MaxConnectionsExceeded
 
 from data.database import User, configure, db_disallow_replica_use, read_only_config
 from data.readreplica import (
@@ -283,3 +284,17 @@ class TestAutomaticFailoverWrapperLogging:
         assert len(messages) == 2
         assert any("replica.test:5001" in m for m in messages)
         assert any("other.test:5002" in m for m in messages)
+
+    def test_full_replica_pool_falls_back_to_primary(self, caplog):
+        """
+        Verifies that a query that encounters a full replica pool falls back immediately
+        to the primary database.
+        """
+        wrapper, _, primary = self._wrapper(MaxConnectionsExceeded("pool is full"))
+
+        with caplog.at_level(logging.DEBUG, logger="data.readreplica"):
+            result = wrapper.execute_sql("SELECT 1", None)
+
+        assert result is primary.execute_sql.return_value
+        primary.execute_sql.assert_called_once_with("SELECT 1", None)
+        assert "MaxConnectionsExceeded" in self._warnings(caplog)[0].getMessage()
