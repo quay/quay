@@ -766,6 +766,8 @@ def delete_obsolete_tags(mirror, tags):
     for tag in obsolete_tags:
         with locked_mirror_claim(mirror) as owned:
             if not owned:
+                if check_repo_mirror_sync_status(mirror) == RepoMirrorStatus.CANCEL:
+                    raise MirrorCancelledException
                 raise PreemptedException
             logger.debug("Repo mirroring delete obsolete tag '%s'", tag.name)
             delete_tag(mirror.repository, tag.name)

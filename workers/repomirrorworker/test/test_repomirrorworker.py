@@ -644,6 +644,32 @@ def test_superseded_worker_cannot_modify_replacement_tags(initialized_db, app, o
     )
 
 
+def test_cancel_between_obsolete_tag_deletions(initialized_db, app):
+    """A cancellation during cleanup must stop deletion without reporting a lost job."""
+    mirror, repo = create_mirror_repo_robot(["latest"])
+    _create_tag(repo, "old-a")
+    _create_tag(repo, "old-b")
+    skopeo = mock.Mock()
+    skopeo.copy.return_value = SkopeoResults(True, [], "stdout", "")
+
+    def delete_then_cancel(repository, tag_name):
+        delete_tag(repository, tag_name)
+        update_sync_status_to_cancel(RepoMirrorConfig.get_by_id(mirror.id))
+
+    with (
+        patch("workers.repomirrorworker.tags_to_mirror", return_value=["latest"]),
+        patch("workers.repomirrorworker.delete_tag", side_effect=delete_then_cancel) as delete,
+        patch("workers.repomirrorworker.rollback") as rollback,
+    ):
+        status = perform_mirror(skopeo, mirror)
+
+    delete.assert_called_once()
+    rollback.assert_not_called()
+    assert len(alive_tag_names(repo)) == 1
+    assert RepoMirrorConfig.get_by_id(mirror.id).sync_status == RepoMirrorStatus.CANCEL
+    assert status == RepoMirrorStatus.CANCEL
+
+
 def test_remove_obsolete_tags(initialized_db):
     """
     As part of the mirror, the set of tags on the remote repository is compared to the local
