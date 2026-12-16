@@ -69,6 +69,42 @@ def test_multiple_oidc():
     assert isinstance(loginmanager.services[1], OIDCLoginService)
 
 
+def test_multiple_oidc_uses_primary_superuser_group_config():
+    config = {
+        "PRIMARY_LOGIN_CONFIG": {
+            "PREFERRED_GROUP_CLAIM_NAME": "groups",
+            "SUPERUSER_GROUP": "quay-admins",
+        },
+        "SECONDARY_LOGIN_CONFIG": {
+            "PREFERRED_GROUP_CLAIM_NAME": "groups",
+        },
+        "HTTPCLIENT": None,
+        "AUTHENTICATION_TYPE": "OIDC",
+    }
+
+    loginmanager = OAuthLoginManager(config)
+
+    assert loginmanager.services[1].requires_group_claim(config) is True
+
+
+def test_multiple_oidc_ignores_secondary_superuser_group_config():
+    config = {
+        "PRIMARY_LOGIN_CONFIG": {
+            "PREFERRED_GROUP_CLAIM_NAME": "groups",
+        },
+        "SECONDARY_LOGIN_CONFIG": {
+            "PREFERRED_GROUP_CLAIM_NAME": "groups",
+            "SUPERUSER_GROUP": "quay-admins",
+        },
+        "HTTPCLIENT": None,
+        "AUTHENTICATION_TYPE": "OIDC",
+    }
+
+    loginmanager = OAuthLoginManager(config)
+
+    assert loginmanager.services[1].requires_group_claim(config) is False
+
+
 def test_rhsso():
     config = {"RHSSO_LOGIN_CONFIG": {}}
 
