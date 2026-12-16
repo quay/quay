@@ -1,5 +1,6 @@
 import {test, expect, uniqueName, mailpit, getTestUsers} from '../../fixtures';
-import {ApiClient} from '../../utils/api';
+import {ApiClient, RawApiClient} from '../../utils/api';
+import {API_URL} from '../../utils/config';
 
 test.describe('Account Settings', {tag: ['@user']}, () => {
   let username: string;
@@ -105,46 +106,63 @@ test.describe('Account Settings', {tag: ['@user']}, () => {
   test.describe('Billing Information', {tag: ['@feature:BILLING']}, () => {
     test('billing tab shows invoice email settings', async ({
       authenticatedPage,
+      authenticatedRequest,
+      quayConfig,
     }) => {
+      // This account is shared across runs and the test saves invoice_email as
+      // true, so start from receipts disabled using the API the modal uses.
+      // Reuse the browser's own session (with CSRF handling).
+      const browserSession = new RawApiClient(authenticatedRequest, API_URL);
+      // PUT /api/v1/user/ requires a fresh login (10 minutes), but this
+      // worker's session was created once, possibly long ago, so sign in again
+      // on the same context. Skip under OIDC: there is no fresh-login
+      // requirement there, and a repeat password sign-in is not available.
+      if (quayConfig?.config?.AUTHENTICATION_TYPE !== 'OIDC') {
+        await browserSession.signIn(username, password);
+      }
+      const reset = await browserSession.put('/api/v1/user/', {
+        invoice_email: false,
+      });
+      expect(reset.status()).toBe(200);
+
       await authenticatedPage.goto(`/user/${username}?tab=Settings`);
 
       // Navigate to billing tab
-      await authenticatedPage.getByText('Billing information').click();
+      await authenticatedPage.getByText('Plan information').click();
+
+      // Invoice settings are edited in a modal opened from Plan information
+      await authenticatedPage.getByTestId('invoice-settings-button').click();
+      const invoiceEmailInput = authenticatedPage.getByTestId(
+        'billing-invoice-email',
+      );
+      const saveButton = authenticatedPage.getByTestId('billing-save-button');
 
       // Invoice email input should exist
-      await expect(
-        authenticatedPage.locator('#billing-settings-invoice-email'),
-      ).toBeVisible();
+      await expect(invoiceEmailInput).toBeVisible();
+
+      // The email field is disabled until receipts are turned on
+      await expect(invoiceEmailInput).toBeDisabled();
+      await authenticatedPage.getByTestId('billing-receipts-checkbox').check();
+      await expect(invoiceEmailInput).toBeEnabled();
 
       // Type invalid email
-      await authenticatedPage
-        .locator('#billing-settings-invoice-email')
-        .fill('invalid-email');
+      await invoiceEmailInput.fill('invalid-email');
 
       // Save button should be disabled
-      await expect(
-        authenticatedPage.locator('#save-billing-settings'),
-      ).toBeDisabled();
+      await expect(saveButton).toBeDisabled();
 
       // Clear and type valid email
-      await authenticatedPage
-        .locator('#billing-settings-invoice-email')
-        .fill('invoice@example.com');
-
-      // Toggle receipts checkbox
-      await authenticatedPage.locator('#checkbox').click();
+      await invoiceEmailInput.fill('invoice@example.com');
 
       // Save should be enabled
-      await expect(
-        authenticatedPage.locator('#save-billing-settings'),
-      ).toBeEnabled();
+      await expect(saveButton).toBeEnabled();
 
       // Save settings
-      await authenticatedPage.locator('#save-billing-settings').click();
+      await saveButton.click();
 
       // Verify success
       await expect(
-        authenticatedPage.getByText('Successfully updated settings'),
+        authenticatedPage.getByText('Invoice settings saved'),
       ).toBeVisible();
     });
   });

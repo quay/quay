@@ -53,43 +53,51 @@ test.describe('Organization Settings', {tag: ['@organization']}, () => {
       await authenticatedPage.goto(`/organization/${org.name}?tab=Settings`);
 
       // Navigate to billing tab
-      await authenticatedPage.getByText('Billing information').click();
+      await authenticatedPage.getByText('Plan information').click();
 
-      // Wait for billing form to load
-      const invoiceEmailInput = authenticatedPage.locator(
-        '#billing-settings-invoice-email',
+      // Invoice settings are edited in a modal opened from Plan information
+      await authenticatedPage.getByTestId('invoice-settings-button').click();
+      const invoiceEmailInput = authenticatedPage.getByTestId(
+        'billing-invoice-email',
       );
+      const checkbox = authenticatedPage.getByTestId(
+        'billing-receipts-checkbox',
+      );
+      const saveButton = authenticatedPage.getByTestId('billing-save-button');
       await expect(invoiceEmailInput).toBeVisible();
 
-      // Type a bad email
+      // The email field is disabled until receipts are turned on
+      await expect(checkbox).not.toBeChecked();
+      await expect(invoiceEmailInput).toBeDisabled();
+      await checkbox.check();
+      await expect(invoiceEmailInput).toBeEnabled();
+
+      // Type a bad email; the email is only validated while receipts are on
       await invoiceEmailInput.clear();
       await invoiceEmailInput.fill('this is not a good e-mail');
 
       // Check save button is disabled with invalid email
-      const saveButton = authenticatedPage.locator('#save-billing-settings');
       await expect(saveButton).toBeDisabled();
 
       // Clear and type a good email
       await invoiceEmailInput.clear();
       await invoiceEmailInput.fill('invoice-email@redhat.com');
 
-      // Toggle save receipts checkbox
-      const checkbox = authenticatedPage.locator('#checkbox');
-      await expect(checkbox).not.toBeChecked();
-      await checkbox.click();
-
       // Save
       await expect(saveButton).toBeEnabled();
       await saveButton.click();
 
-      // Verify success message
+      // Verify success message; the modal closes on save
       await expect(
-        authenticatedPage.getByText('Successfully updated settings').first(),
+        authenticatedPage.getByText('Invoice settings saved').first(),
       ).toBeVisible();
+      await expect(authenticatedPage.getByRole('dialog')).toBeHidden();
 
-      // Refresh page, navigate to billing tab and check if settings are saved
+      // Refresh page, navigate to billing tab, reopen the modal and check that
+      // the settings are saved
       await authenticatedPage.reload();
-      await authenticatedPage.getByText('Billing information').click();
+      await authenticatedPage.getByText('Plan information').click();
+      await authenticatedPage.getByTestId('invoice-settings-button').click();
       await expect(invoiceEmailInput).toHaveValue('invoice-email@redhat.com');
       await expect(checkbox).toBeChecked();
     });

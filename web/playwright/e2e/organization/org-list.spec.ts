@@ -1,3 +1,4 @@
+import {selectFreeOrganizationPlan} from '../../utils/organization-creation';
 import {test, expect, uniqueName, getTestUsers} from '../../fixtures';
 
 test.describe(
@@ -232,6 +233,7 @@ test.describe(
         // Create organization (email is optional, just provide name)
         await authenticatedPage.locator('#create-organization-button').click();
         await authenticatedPage.locator('#create-org-name-input').fill(orgName);
+        await selectFreeOrganizationPlan(authenticatedPage);
 
         // Email field is always visible and optional
         await expect(
@@ -251,7 +253,7 @@ test.describe(
           authenticatedPage.locator('#create-org-confirm').click(),
         ]);
 
-        // Wait for modal to close (indicates successful creation)
+        // Wait for the create page to close (indicates successful creation)
         await expect(
           authenticatedPage.locator('#create-org-cancel'),
         ).not.toBeVisible({timeout: 10000});
@@ -262,6 +264,9 @@ test.describe(
             `Successfully created organization ${orgName}`,
           ),
         ).toBeVisible();
+
+        // Creation lands on the new organization's page, not the list
+        await authenticatedPage.goto('/organization');
 
         // Search for created org
         await authenticatedPage.getByPlaceholder(/Search by/).fill(orgName);
@@ -274,6 +279,7 @@ test.describe(
         // PROJQUAY-9948: Try to create org with same name - should show error, not success
         await authenticatedPage.locator('#create-organization-button').click();
         await authenticatedPage.locator('#create-org-name-input').fill(orgName);
+        await selectFreeOrganizationPlan(authenticatedPage);
         await authenticatedPage.locator('#create-org-confirm').click();
 
         // Should show error message
@@ -283,7 +289,7 @@ test.describe(
           ),
         ).toBeVisible();
 
-        // Modal should still be open
+        // Create page should still be open
         await expect(
           authenticatedPage.locator('#create-org-cancel'),
         ).toBeVisible();
@@ -297,18 +303,23 @@ test.describe(
         await authenticatedPage
           .locator('#create-org-name-input')
           .fill('validname');
+        await selectFreeOrganizationPlan(authenticatedPage);
         // Email is optional — button should be enabled with just a name
         await expect(
           authenticatedPage.locator('#create-org-confirm'),
         ).toBeEnabled();
         await authenticatedPage.locator('#create-org-cancel').click();
 
-        // PROJQUAY-9843: Create second org for bulk delete test
-        await authenticatedPage.locator('[aria-label="Reset search"]').click();
+        // PROJQUAY-9843: Create second org for bulk delete test.
+        // Cancel returns to a freshly mounted list, so there is no search to reset.
+        await expect(
+          authenticatedPage.locator('#create-organization-button'),
+        ).toBeVisible();
         await authenticatedPage.locator('#create-organization-button').click();
         await authenticatedPage
           .locator('#create-org-name-input')
           .fill(orgName2);
+        await selectFreeOrganizationPlan(authenticatedPage);
         await expect(
           authenticatedPage.locator('#create-org-confirm'),
         ).toBeEnabled();
@@ -328,6 +339,9 @@ test.describe(
             `Successfully created organization ${orgName2}`,
           ),
         ).toBeVisible();
+
+        // Creation lands on the new organization's page, not the list
+        await authenticatedPage.goto('/organization');
 
         // Filter to show both test orgs using the shared test ID
         await authenticatedPage.getByPlaceholder(/Search by/).fill(testId);
@@ -800,7 +814,7 @@ test.describe(
       async ({authenticatedPage, api}) => {
         await authenticatedPage.goto('/organization');
 
-        // Open create organization modal
+        // Open create organization page
         await authenticatedPage.locator('#create-organization-button').click();
         await expect(
           authenticatedPage.locator('#create-org-name-input'),
@@ -819,6 +833,7 @@ test.describe(
         // Fill only name — button should be enabled (email is optional)
         const orgName = uniqueName('optmail');
         await authenticatedPage.locator('#create-org-name-input').fill(orgName);
+        await selectFreeOrganizationPlan(authenticatedPage);
         await expect(
           authenticatedPage.locator('#create-org-confirm'),
         ).toBeEnabled();
@@ -834,7 +849,7 @@ test.describe(
           authenticatedPage.locator('#create-org-confirm').click(),
         ]);
 
-        // Modal should close on success
+        // Should navigate to the organization on success
         await expect(
           authenticatedPage.locator('#create-org-cancel'),
         ).not.toBeVisible({timeout: 10000});
