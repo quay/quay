@@ -15,6 +15,7 @@ from data.database import (
     ManifestBlob,
     ManifestChild,
     ManifestSecurityStatus,
+    RepositoryState,
     Tag,
     get_epoch_timestamp_ms,
 )
@@ -106,6 +107,25 @@ def test_lookup_manifest_child_tag(initialized_db):
     # Unless we ask for "dead" manifests.
     assert lookup_manifest(repository, manifest.digest, allow_dead=True) is not None
     assert lookup_manifest(repository, manifest_list.digest, allow_dead=True) is not None
+
+
+@pytest.mark.parametrize("state", [RepositoryState.MIRROR, RepositoryState.ORG_MIRROR])
+def test_mirror_repush_links_new_children_of_sparse_index(initialized_db, state):
+    repository = create_repository("devtable", "newrepo", None)
+    child, child_impl = create_manifest_for_testing(repository)
+    builder = DockerSchema2ManifestListBuilder()
+    builder.add_manifest(child_impl, "amd64", "linux")
+    index = builder.build()
+    parent = get_or_create_manifest(repository, index, storage).manifest
+    # Simulate an index pushed before this architecture was mirrored.
+    ManifestChild.delete().where(ManifestChild.manifest == parent).execute()
+    repository.state = state
+    repository.save()
+    for _ in range(2):
+        result = get_or_create_manifest(repository, index, storage, for_tagging=True)
+        assert not result.newly_created
+        assert result.manifest.id == parent.id
+        assert ManifestChild.get(manifest=parent, child_manifest=child)
 
 
 def _populate_blob(content):

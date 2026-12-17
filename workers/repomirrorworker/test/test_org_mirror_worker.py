@@ -15,6 +15,7 @@ import pytest
 
 from data import model
 from data.database import (
+    Manifest,
     OrgMirrorConfig,
     OrgMirrorRepository,
     OrgMirrorRepoStatus,
@@ -58,6 +59,7 @@ from workers.repomirrorworker.org_mirror_model import (
     OrgMirrorToken,
 )
 from workers.repomirrorworker.repomirrorworker import RepoMirrorWorker
+from workers.repomirrorworker.test.mirror_test_utils import create_tag
 
 
 def disable_existing_org_mirrors(func):
@@ -602,6 +604,41 @@ class TestPerformOrgMirrorDiscovery:
 
 class TestPerformOrgMirrorRepo:
     """Tests for perform_org_mirror_repo function."""
+
+    @pytest.mark.parametrize("scenario", ["unchanged", "changed", "cancel"])
+    def test_incremental_sync(self, scenario, initialized_db, app):
+        org, robot = _create_org_and_robot("incremental_org")
+        config = _create_org_mirror_config(org, robot)
+        tracked = OrgMirrorRepository.create(
+            org_mirror_config=config,
+            repository_name="incremental",
+            sync_status=OrgMirrorRepoStatus.NEVER_RUN,
+            sync_start_date=datetime.utcnow() - timedelta(hours=1),
+            sync_retries_remaining=3,
+        )
+        repo = _ensure_local_repository(config, tracked)
+        create_tag(repo, "latest")
+        raw = Manifest.get(Manifest.repository == repo).manifest_bytes
+        skopeo = Mock()
+        skopeo.tags.return_value = SkopeoResults(True, ["latest"], "", "")
+        skopeo.inspect_raw.return_value = SkopeoResults(
+            True, [], raw if scenario != "changed" else '{"schemaVersion":2}', ""
+        )
+        skopeo.copy.return_value = SkopeoResults(True, [], "", "")
+        status = OrgMirrorRepoStatus.CANCEL if scenario == "cancel" else OrgMirrorRepoStatus.SYNCING
+        with patch(
+            "workers.repomirrorworker.check_org_mirror_repo_sync_status", return_value=status
+        ):
+            result = perform_org_mirror_repo(skopeo, tracked)
+
+        assert result == (
+            OrgMirrorRepoStatus.CANCEL if scenario == "cancel" else OrgMirrorRepoStatus.SUCCESS
+        )
+        skopeo.inspect_raw.assert_called_once()
+        if scenario == "changed":
+            skopeo.copy.assert_called_once()
+        else:
+            skopeo.copy.assert_not_called()
 
     @disable_existing_org_mirrors
     @patch("workers.repomirrorworker.logs_model")

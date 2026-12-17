@@ -1,4 +1,8 @@
-from util.repomirror.skopeomirror import sanitize_skopeo_output
+from unittest.mock import Mock, patch
+
+import pytest
+
+from util.repomirror.skopeomirror import SkopeoMirror, sanitize_skopeo_output
 
 
 class TestSanitizeSkopeoOutput:
@@ -57,3 +61,21 @@ class TestSanitizeSkopeoOutput:
             "manifest unknown: manifest unknown"
         )
         assert sanitize_skopeo_output(output) == output
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_raw_manifest_preserves_annotations_but_redacts_diagnostics(returncode):
+    raw = b'{"schemaVersion":2,"annotations":{"auth":"example annotation"}}'
+
+    def run(args, shell, stdout, stderr, env):
+        stdout.write(raw)
+        stderr.write(b"Authorization: Bearer example")
+        return Mock(returncode=returncode)
+
+    with patch("util.repomirror.skopeomirror.subprocess.Popen", side_effect=run):
+        result = SkopeoMirror().inspect_raw("docker://example.org/image:latest", 30)
+    assert result.stderr == "Authorization: [REDACTED]"
+    if returncode == 0:
+        assert result.stdout.encode("utf-8") == raw
+    else:
+        assert "example annotation" not in result.stdout

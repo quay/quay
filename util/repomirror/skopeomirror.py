@@ -336,7 +336,11 @@ class SkopeoMirror(object):
             finally:
                 stdoutpipe.seek(0)
                 stderrpipe.seek(0)
-                stdout = sanitize_skopeo_output(stdoutpipe.read().decode("utf-8"))
+                # Successful inspect --raw stdout is manifest data. Redacting annotation
+                # values would change its digest and the bytes used for sparse pushes.
+                stdout = stdoutpipe.read().decode("utf-8")
+                if job.returncode != 0 or "inspect" not in args or "--raw" not in args:
+                    stdout = sanitize_skopeo_output(stdout)
                 stderr = sanitize_skopeo_output(stderrpipe.read().decode("utf-8"))
 
                 if job.returncode != 0:

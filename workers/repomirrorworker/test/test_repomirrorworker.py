@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 from unittest.mock import patch
@@ -7,7 +8,13 @@ logger = logging.getLogger(__name__)
 import mock
 import pytest
 
-from data.database import Manifest, RepoMirrorConfig, RepoMirrorStatus
+from data.database import (
+    Manifest,
+    ManifestChild,
+    RepoMirrorConfig,
+    RepoMirrorStatus,
+    Tag,
+)
 from data.encryption import DecryptionFailureException
 from data.model.test.test_repo_mirroring import create_mirror_repo_robot
 from data.model.user import retrieve_robot_token
@@ -15,6 +22,7 @@ from test.fixtures import *
 from util.repomirror.skopeomirror import SkopeoMirror, SkopeoResults
 from workers.repomirrorworker import (
     PreemptedException,
+    _build_local_digest_map,
     _get_v2_bearer_token,
     copy_filtered_architectures,
     delete_obsolete_tags,
@@ -396,9 +404,13 @@ def test_rollback(
         "TESTING": True,
     }
 
-    mirror, repo = create_mirror_repo_robot(["updated", "created", "zzerror"])
+    mirror, repo = create_mirror_repo_robot(["updated", "created", "unchanged", "zzerror"])
     _create_tag(repo, "updated")
     _create_tag(repo, "deleted")
+    _create_tag(repo, "unchanged")
+    unchanged = Manifest.get(Manifest.repository == repo).manifest_bytes
+
+    different_manifest = b'{"schemaVersion": 2, "config": {"digest": "sha256:different"}}'
 
     skopeo_calls = [
         {
@@ -409,7 +421,7 @@ def test_rollback(
                 "docker://registry.example.com/namespace/repository",
             ],
             "results": SkopeoResults(
-                True, [], '{"Tags": ["latest", "zzerror", "created", "updated"]}', ""
+                True, [], '{"Tags": ["latest", "zzerror", "created", "updated", "unchanged"]}', ""
             ),
         },
         {
@@ -427,6 +439,26 @@ def test_rollback(
                 "docker://localhost:5000/mirror/repo:created",
             ],
             "results": SkopeoResults(True, [], "Success", ""),
+        },
+        {
+            "args": [
+                "/usr/bin/skopeo",
+                "inspect",
+                "--raw",
+                "--tls-verify=True",
+                "docker://registry.example.com/namespace/repository:unchanged",
+            ],
+            "results": SkopeoResults(True, [], unchanged, ""),
+        },
+        {
+            "args": [
+                "/usr/bin/skopeo",
+                "inspect",
+                "--raw",
+                "--tls-verify=True",
+                "docker://registry.example.com/namespace/repository:updated",
+            ],
+            "results": SkopeoResults(True, [], different_manifest, ""),
         },
         {
             "args": [
@@ -2354,3 +2386,136 @@ def test_workers_active_gauge_reset_on_terminate(initialized_db, app):
 
         worker.terminate(graceful=True)
         gauge.set.assert_called_with(0)
+
+
+# ---------------------------------------------------------------------------
+# Tests for incremental sync helpers (PROJQUAY-13193)
+# ---------------------------------------------------------------------------
+
+
+def test_build_local_digest_map_returns_tag_digest_pairs(initialized_db):
+    """_build_local_digest_map returns a {name: digest} dict for alive tags."""
+    mirror, repo = create_mirror_repo_robot(["latest"], repo_name="digest_map")
+    _create_tag(repo, "v1")
+    _create_tag(repo, "v2")
+    _create_tag(repo, "unmatched")
+    _create_tag(repo, "hidden")
+    _create_tag(repo, "expired")
+    Tag.update(hidden=True).where(Tag.repository == repo, Tag.name == "hidden").execute()
+    Tag.update(lifetime_end_ms=1).where(Tag.repository == repo, Tag.name == "expired").execute()
+
+    names = ["v1", "hidden", "expired"] + [f"other-{i}" for i in range(500)] + ["v2"]
+    digest_map = _build_local_digest_map(repo.id, names)
+    assert set(digest_map) == {"v1", "v2"}
+
+    assert digest_map["v1"].startswith("sha256:")
+    assert digest_map["v2"].startswith("sha256:")
+
+
+def test_build_local_digest_map_empty_repo(initialized_db):
+    """_build_local_digest_map returns an empty dict for a repo with no tags."""
+    mirror, repo = create_mirror_repo_robot(["latest"], repo_name="empty_map")
+
+    digest_map = _build_local_digest_map(repo.id, ["latest"])
+
+    assert digest_map == {}
+
+
+def test_build_local_digest_map_returns_empty_on_error(initialized_db):
+    """_build_local_digest_map returns {} on exception so callers fall through to full copy."""
+    with mock.patch(
+        "workers.repomirrorworker.filter_to_alive_tags", side_effect=Exception("db error")
+    ):
+        digest_map = _build_local_digest_map(999999, ["latest"])
+
+    assert digest_map == {}
+
+
+@pytest.mark.parametrize(
+    "scenario", ["unchanged", "changed", "new", "failed", "exception", "cancel"]
+)
+def test_incremental_mirror(scenario, initialized_db, app):
+    """Assert copy calls and final status independently of errors caught inside the worker."""
+    mirror, repo = create_mirror_repo_robot(["latest"], repo_name="incremental")
+    skopeo = mock.Mock()
+    skopeo.tags.return_value = SkopeoResults(True, ["latest"], "", "")
+    skopeo.copy.return_value = SkopeoResults(True, [], "", "")
+    if scenario != "new":
+        _create_tag(repo, "latest")
+        raw = Manifest.get(Manifest.repository == repo).manifest_bytes
+        if scenario == "changed":
+            raw = '{"schemaVersion":2}'
+        skopeo.inspect_raw.return_value = SkopeoResults(scenario != "failed", [], raw, "")
+        if scenario == "exception":
+            skopeo.inspect_raw.side_effect = TimeoutError()
+
+    cancelled = scenario == "cancel"
+    status = RepoMirrorStatus.CANCEL if cancelled else RepoMirrorStatus.SYNCING
+    with patch("workers.repomirrorworker.check_repo_mirror_sync_status", return_value=status):
+        result = perform_mirror(skopeo, mirror)
+
+    assert result == (RepoMirrorStatus.CANCEL if cancelled else RepoMirrorStatus.SUCCESS)
+    assert RepoMirrorConfig.get_by_id(mirror.id).sync_status == result
+    assert skopeo.inspect_raw.call_count == (0 if scenario == "new" else 1)
+    if scenario in ("unchanged", "cancel"):
+        skopeo.copy.assert_not_called()
+    else:
+        skopeo.copy.assert_called_once()
+
+
+@pytest.mark.parametrize("child_state", ["missing", "empty", "unlinked", "present", "nested"])
+def test_unfiltered_sync_checks_index_children(child_state, initialized_db, app):
+    """After clearing an architecture filter, the original index can still be sparse."""
+    mirror, repo = create_mirror_repo_robot(["latest"], repo_name="sparse")
+    _create_tag(repo, "latest")
+    local = Manifest.get(Manifest.repository == repo)
+    media_type = "application/vnd.oci.image.index.v1+json"
+    child_type = "application/vnd.oci.image.manifest.v1+json"
+    child_raw = '{"schemaVersion":2,"layers":[]}'
+    child_digest = "sha256:" + hashlib.sha256(child_raw.encode()).hexdigest()
+    raw = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": media_type,
+            "manifests": [
+                {
+                    "digest": local.digest,
+                    "mediaType": child_type,
+                    "platform": {"architecture": "amd64"},
+                },
+                {
+                    "digest": child_digest,
+                    "mediaType": media_type if child_state == "nested" else child_type,
+                    "platform": {"architecture": "arm64"},
+                },
+            ],
+        }
+    )
+    index = Manifest.create(
+        repository=repo,
+        manifest_bytes=raw,
+        media_type=Manifest.media_type.get_id(media_type),
+        digest="sha256:" + hashlib.sha256(raw.encode()).hexdigest(),
+    )
+    Tag.update(manifest=index).where(Tag.repository == repo, Tag.name == "latest").execute()
+    ManifestChild.create(repository=repo, manifest=index, child_manifest=local)
+    if child_state != "missing":
+        child = Manifest.create(
+            repository=repo,
+            manifest_bytes="" if child_state == "empty" else child_raw,
+            digest=child_digest,
+            media_type=Manifest.media_type.get_id(child_type),
+        )
+        if child_state != "unlinked":
+            ManifestChild.create(repository=repo, manifest=index, child_manifest=child)
+
+    skopeo = mock.Mock()
+    skopeo.tags.return_value = SkopeoResults(True, ["latest"], "", "")
+    skopeo.inspect_raw.return_value = SkopeoResults(True, [], raw, "")
+    skopeo.copy.return_value = SkopeoResults(True, [], "", "")
+    assert perform_mirror(skopeo, mirror) == RepoMirrorStatus.SUCCESS
+    skopeo.inspect_raw.assert_called_once()
+    if child_state == "present":
+        skopeo.copy.assert_not_called()
+    else:
+        skopeo.copy.assert_called_once()

@@ -1,4 +1,5 @@
 import fnmatch
+import hashlib
 import json
 import logging
 import os
@@ -15,6 +16,8 @@ import features
 from app import app
 from data import database
 from data.database import (
+    Manifest,
+    ManifestChild,
     OrgMirrorConfig,
     OrgMirrorRepository,
     OrgMirrorRepoStatus,
@@ -23,11 +26,17 @@ from data.database import (
     RepoMirrorStatus,
     Repository,
     RepositoryState,
+    Tag,
 )
 from data.encryption import DecryptionFailureException
 from data.logs_model import logs_model
 from data.model import repository as repository_model
-from data.model.oci.tag import delete_tag, lookup_alive_tags_shallow, retarget_tag
+from data.model.oci.tag import (
+    delete_tag,
+    filter_to_alive_tags,
+    lookup_alive_tags_shallow,
+    retarget_tag,
+)
 from data.model.org_mirror import (
     check_org_mirror_repo_sync_status,
     claim_org_mirror_config,
@@ -58,6 +67,7 @@ from util.security.ssrf import (
     validate_external_registry_reference,
 )
 from workers.repomirrorworker.manifest_utils import (
+    MANIFEST_LIST_MEDIA_TYPES,
     ManifestSizeLimitExceeded,
     filter_manifests_by_architecture,
     get_available_architectures,
@@ -433,6 +443,11 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 architecture_filter,
             )
 
+        # Build local tag->digest map for incremental sync
+        local_digests = (
+            {} if use_arch_filter else _build_local_digest_map(mirror.repository.id, tags)
+        )
+
         for tag_index, tag in enumerate(tags):
             src_image = "docker://%s:%s" % (mirror.external_reference, tag)
             dest_image = "docker://%s/%s/%s:%s" % (
@@ -441,6 +456,34 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 mirror.repository.name,
                 tag,
             )
+
+            if tag in local_digests and _tag_is_unchanged(
+                skopeo,
+                src_image,
+                mirror,
+                username,
+                password,
+                verbose_logs,
+                mirror.repository.id,
+                local_digests[tag],
+            ):
+                logger.info("Skipping unchanged tag '%s' (digest %s)", tag, local_digests[tag])
+                remaining_tags = len(tags) - (tag_index + 1)
+                repo_mirror_pending_tags.labels(
+                    namespace=namespace,
+                    repository=repository_name,
+                ).set(remaining_tags)
+
+                if check_repo_mirror_sync_status(mirror) == RepoMirrorStatus.CANCEL:
+                    logger.info(
+                        "Sync cancelled on repo %s/%s.",
+                        mirror.repository.namespace_user.username,
+                        mirror.repository.name,
+                    )
+                    overall_status = RepoMirrorStatus.CANCEL
+                    break
+
+                continue
 
             if use_arch_filter:
                 # Use architecture-filtered copy
@@ -771,6 +814,96 @@ def delete_obsolete_tags(mirror, tags):
         delete_tag(mirror.repository, tag.name)
 
     return obsolete_tags
+
+
+def _build_local_digest_map(repository_id, tags):
+    """Fetch only matching live tags, bounding SQL parameters even for large mirrors."""
+    try:
+        digests = {}
+        for offset in range(0, len(tags), 500):
+            names = tags[offset : offset + 500]
+            query = (
+                Tag.select(Tag.name, Manifest.digest)
+                .join(Manifest)
+                .where(
+                    Tag.repository == repository_id,
+                    Tag.name.in_(names),
+                    Manifest.manifest_bytes != "",
+                )
+            )
+            digests.update(filter_to_alive_tags(query).tuples().iterator())
+        return digests
+    except Exception:
+        logger.exception("Failed to build local digest map, skipping incremental sync")
+        return {}
+
+
+def _tag_is_unchanged(
+    skopeo, image, config, username, password, verbose_logs, repository_id, local_digest
+):
+    """Skip a copy only when the source digest matches and the destination is complete."""
+    try:
+        with database.CloseForLongOperation(app.config):
+            result = skopeo.inspect_raw(
+                image,
+                config.skopeo_timeout,
+                username=username,
+                password=password,
+                verify_tls=config.external_registry_config.get("verify_tls", True),
+                proxy=config.external_registry_config.get("proxy", {}),
+                verbose_logs=verbose_logs,
+            )
+        if not result.success or not result.stdout:
+            return False
+
+        raw = result.stdout
+        if isinstance(raw, str):
+            raw = raw.encode("utf-8")
+        if "sha256:" + hashlib.sha256(raw).hexdigest() != local_digest:
+            return False
+
+        # A filtered sync pushes the original index even when it copies only some
+        # architectures. Clearing the filter must backfill the missing children.
+        if len(raw) > app.config.get("REPO_MIRROR_MAX_MANIFEST_LIST_SIZE", 10 * 1024 * 1024):
+            return False
+        manifest = json.loads(raw)
+        if (
+            "manifests" not in manifest
+            and manifest.get("mediaType") not in MANIFEST_LIST_MEDIA_TYPES
+        ):
+            return True
+        children = manifest.get("manifests")
+        if not children or len(children) > app.config.get("REPO_MIRROR_MAX_MANIFEST_ENTRIES", 1000):
+            return False
+
+        # Let skopeo traverse nested indexes rather than assuming their descendants exist.
+        if any(child.get("mediaType") in MANIFEST_LIST_MEDIA_TYPES for child in children):
+            return False
+        digests = list({child["digest"] for child in children})
+        parent = Manifest.select(Manifest.id).where(
+            Manifest.repository == repository_id, Manifest.digest == local_digest
+        )
+        for offset in range(0, len(digests), 500):
+            batch = digests[offset : offset + 500]
+            present = (
+                ManifestChild.select(ManifestChild.id)
+                .join(Manifest, on=(ManifestChild.child_manifest == Manifest.id))
+                .where(
+                    ManifestChild.repository == repository_id,
+                    ManifestChild.manifest.in_(parent),
+                    Manifest.repository == repository_id,
+                    Manifest.digest.in_(batch),
+                    Manifest.manifest_bytes != "",
+                )
+            )
+            if present.count() != len(batch):
+                return False
+        return True
+    except Exception:
+        logger.debug(
+            "Could not verify local mirror of %s, falling back to copy", image, exc_info=True
+        )
+        return False
 
 
 def _get_v2_bearer_token(server, scheme, namespace, repo_name, username, password, verify_tls):
@@ -1719,11 +1852,36 @@ def perform_org_mirror_repo(skopeo: SkopeoMirror, org_mirror_repo: OrgMirrorRepo
         )
         skopeo_timeout = config.skopeo_timeout
 
+        # Build local tag->digest map for incremental sync
+        local_digests = _build_local_digest_map(local_repo.id, tags)
+
         for tag in tags:
             src_image = f"docker://{external_reference}:{tag}"
             dest_image = (
                 f"docker://{dest_server}/{org.username}/{claimed_repo.repository_name}:{tag}"
             )
+
+            if tag in local_digests and _tag_is_unchanged(
+                skopeo,
+                src_image,
+                config,
+                username,
+                password,
+                verbose_logs,
+                local_repo.id,
+                local_digests[tag],
+            ):
+                logger.info("Skipping unchanged tag '%s' (digest %s)", tag, local_digests[tag])
+                if check_org_mirror_repo_sync_status(claimed_repo) == OrgMirrorRepoStatus.CANCEL:
+                    logger.info(
+                        "Org mirror sync cancelled on repo %s/%s.",
+                        org.username,
+                        claimed_repo.repository_name,
+                    )
+                    overall_status = OrgMirrorRepoStatus.CANCEL
+                    break
+
+                continue
 
             with database.CloseForLongOperation(app.config):
                 result = skopeo.copy(

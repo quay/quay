@@ -19,6 +19,7 @@ from data.database import (
     ManifestSecurityStatus,
     Repository,
     RepositoryNotification,
+    RepositoryState,
     Tag,
     db_transaction,
     get_epoch_timestamp_ms,
@@ -435,6 +436,25 @@ def connect_blobs(manifest: Manifest, blob_ids: set[int], repository_id: int):
         raise _ManifestAlreadyExists(e)
 
 
+def _link_mirrored_children(parent, digests):
+    """Link newly pushed children when a mirror reuses a previously sparse index."""
+    # A child that's only protected by a temporary upload tag would otherwise
+    # become unreachable after that tag expires. Keep duplicate pushes idempotent.
+    for offset in range(0, len(digests), 250):
+        children = Manifest.select(Manifest.id).where(
+            Manifest.repository == parent.repository_id,
+            Manifest.digest.in_(digests[offset : offset + 250]),
+            Manifest.manifest_bytes != "",
+            Manifest.id.not_in(get_child_manifests(parent.repository_id, parent.id)),
+        )
+        links = [
+            dict(repository=parent.repository_id, manifest=parent.id, child_manifest=child.id)
+            for child in children
+        ]
+        if links:
+            ManifestChild.insert_many(links).on_conflict_ignore().execute()
+
+
 def get_or_create_manifest(
     repository_id,
     manifest_interface_instance,
@@ -463,6 +483,12 @@ def get_or_create_manifest(
         temp_tag_expiration_sec=temp_tag_expiration_sec,
     )
     if existing is not None:
+        if (
+            for_tagging
+            and isinstance(manifest_interface_instance, ManifestListInterface)
+            and existing.repository.state in (RepositoryState.MIRROR, RepositoryState.ORG_MIRROR)
+        ):
+            _link_mirrored_children(existing, manifest_interface_instance.child_manifest_digests())
         return CreatedManifest(manifest=existing, newly_created=False, labels_to_apply=None)
 
     return _create_manifest(
