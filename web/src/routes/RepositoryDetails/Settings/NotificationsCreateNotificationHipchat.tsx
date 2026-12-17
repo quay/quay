@@ -25,7 +25,7 @@ export default function CreateHipchatNotification(
     successCreatingNotification,
     errorCreatingNotification,
     resetCreatingNotification,
-  } = useUpdateNotifications(props.org, props.repo);
+  } = useUpdateNotifications(props.org, props.repo, {reportOutcomes: true});
 
   const createNotification = async () => {
     create({

@@ -77,14 +77,18 @@ describe('Visibility outcome toasts', () => {
     ).toBeVisible();
   });
 
-  it('reports a failure to change visibility', async () => {
+  it('shows a failure inline, not as an alert, while the tab is still open', async () => {
+    // The settings tab is still on screen, so the error belongs in the page.
     vi.mocked(setRepositoryVisibility).mockRejectedValue(new Error('nope'));
     render(<Harness isPublic={false} />);
     await userEvent.click(screen.getByTestId('visibility-make-public-btn'));
 
     expect(
-      await screen.findByText('Failed to change repository visibility'),
+      await screen.findByText('Unable to change repository visibility'),
     ).toBeVisible();
+    expect(
+      screen.queryByText('Failed to change repository visibility'),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText('Repository visibility changed to public'),
     ).not.toBeInTheDocument();

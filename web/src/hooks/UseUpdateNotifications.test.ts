@@ -168,5 +168,52 @@ describe('useUpdateNotifications', () => {
         'Failed to enable notification',
       );
     });
+
+    describe('creating a notification', () => {
+      const notification = {
+        event: 'repo_push',
+        method: 'email',
+        config: {},
+        eventConfig: {},
+      } as any;
+
+      it('raises no alert by default', async () => {
+        vi.mocked(createNotification).mockResolvedValue(undefined);
+        const {result} = setup();
+
+        act(() => result.current.notifications.create(notification));
+        await waitFor(() =>
+          expect(result.current.notifications.successCreatingNotification).toBe(
+            true,
+          ),
+        );
+
+        expect(result.current.ui.alerts).toHaveLength(0);
+      });
+
+      it('confirms a created notification when reportOutcomes is set', async () => {
+        vi.mocked(createNotification).mockResolvedValue(undefined);
+        const {result} = setup({reportOutcomes: true});
+
+        act(() => result.current.notifications.create(notification));
+
+        await waitFor(() => expect(result.current.ui.alerts).toHaveLength(1));
+        expect(result.current.ui.alerts[0].title).toBe('Notification created');
+      });
+
+      it('raises no alert on failure: the create form shows it inline', async () => {
+        vi.mocked(createNotification).mockRejectedValue(new Error('nope'));
+        const {result} = setup({reportOutcomes: true});
+
+        act(() => result.current.notifications.create(notification));
+        await waitFor(() =>
+          expect(result.current.notifications.errorCreatingNotification).toBe(
+            'Unable to create notification',
+          ),
+        );
+
+        expect(result.current.ui.alerts).toHaveLength(0);
+      });
+    });
   });
 });

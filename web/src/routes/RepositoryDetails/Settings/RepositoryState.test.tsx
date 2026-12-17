@@ -61,14 +61,18 @@ describe('RepositoryStateForm outcome toasts', () => {
     expect(await screen.findByText('Repository state updated')).toBeVisible();
   });
 
-  it('reports a failure to change the repository state', async () => {
+  it('shows a failure inline, not as an alert, while the form is still open', async () => {
+    // The form is still on screen, so the error belongs in the form.
     vi.mocked(setRepositoryState).mockRejectedValue(new Error('nope'));
     render(<Harness />);
     await submitMirror();
 
     expect(
-      await screen.findByText('Failed to update repository state'),
+      await screen.findByText('Unable to update repository state'),
     ).toBeVisible();
+    expect(
+      screen.queryByText('Failed to update repository state'),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText('Repository state updated'),
     ).not.toBeInTheDocument();

@@ -10,10 +10,12 @@ import {AlertVariant, useUI} from 'src/contexts/UIContext';
 
 interface UpdateNotificationsOptions {
   /**
-   * Raise a toast for each delete and enable outcome. Done in the mutation's
-   * own callbacks (not in the component) so the toast still appears if the
-   * component unmounts, e.g. the user changes page while the request is in
-   * flight. Off by default: bulk actions report their own outcomes.
+   * Raise a toast for each delete and enable outcome, and for a created
+   * notification. Done in the mutation's own callbacks (not in the component)
+   * so the toast still appears if the component unmounts, e.g. the user
+   * changes page while the request is in flight, or the create form closes its
+   * drawer on success. Off by default: bulk actions report their own outcomes.
+   * A failed create is not announced here: the create form shows it inline.
    */
   reportOutcomes?: boolean;
 }
@@ -39,6 +41,7 @@ export function useUpdateNotifications(
     {
       onSuccess: (_, variables) => {
         queryClient.invalidateQueries(['reponotifications']);
+        report(AlertVariant.Success, 'Notification created');
       },
     },
   );

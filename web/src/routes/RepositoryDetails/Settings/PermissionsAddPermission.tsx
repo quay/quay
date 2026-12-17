@@ -44,7 +44,9 @@ export default function AddPermissions(props: AddPermissionsProps) {
     errorSetPermissions: errorSettingPermissions,
     successSetPermissions: success,
     resetSetRepoPermissions,
-  } = useUpdateRepositoryPermissions(props.org, props.repo);
+  } = useUpdateRepositoryPermissions(props.org, props.repo, {
+    reportOutcomes: true,
+  });
 
   // Get robots
   const {robots} = useFetchRobotAccounts(props.org);

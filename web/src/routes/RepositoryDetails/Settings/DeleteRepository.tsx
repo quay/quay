@@ -13,24 +13,21 @@ import {useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import Conditional from 'src/components/empty/Conditional';
 import {useDeleteRepositories} from 'src/hooks/UseDeleteRepositories';
-import {AlertVariant, useUI} from 'src/contexts/UIContext';
 
 export default function DeleteRepository({org, repo}: DeleteRepositoryProps) {
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [repoNameInput, setRepoNameInput] = useState<string>('');
   const [isError, setIsError] = useState<boolean>(false);
   const navigate = useNavigate();
-  const {addAlert} = useUI();
   const {deleteRepositories} = useDeleteRepositories({
     onSuccess: () => {
-      navigate('/repository');
+      // The shell clears alerts on every route change, so an alert raised here
+      // would be wiped. The list page shows the confirmation from this state.
+      navigate('/repository', {state: {deletedRepository: `${org}/${repo}`}});
     },
     onError: () => {
+      // The modal is still open and shows the failure inline (see isError).
       setIsError(true);
-      addAlert({
-        variant: AlertVariant.Failure,
-        title: 'Failed to delete repository',
-      });
     },
   });
 

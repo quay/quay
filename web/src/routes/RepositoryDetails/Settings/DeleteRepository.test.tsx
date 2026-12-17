@@ -39,26 +39,33 @@ async function confirmDelete() {
   await userEvent.click(screen.getByTestId('delete-repository-confirm-btn'));
 }
 
-describe('DeleteRepository toasts', () => {
+describe('DeleteRepository outcomes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('shows a failure toast when the repository cannot be deleted', async () => {
+  it('shows a failure inline in the open modal, not as an alert', async () => {
     outcome.value = 'error';
     await confirmDelete();
 
-    expect(screen.getByText('Failed to delete repository')).toBeVisible();
+    expect(screen.getByText('Unable to delete repository')).toBeVisible();
+    expect(
+      screen.queryByText('Failed to delete repository'),
+    ).not.toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('navigates away without a failure toast when the delete succeeds', async () => {
+  it('returns to the repository list and tells it which repository was deleted', async () => {
+    // The standalone shell clears alerts on every route change, so the list
+    // page shows the confirmation itself from the navigation state.
     outcome.value = 'success';
     await confirmDelete();
 
-    expect(navigate).toHaveBeenCalledWith('/repository');
+    expect(navigate).toHaveBeenCalledWith('/repository', {
+      state: {deletedRepository: 'myorg/myrepo'},
+    });
     expect(
-      screen.queryByText('Failed to delete repository'),
+      screen.queryByText('Unable to delete repository'),
     ).not.toBeInTheDocument();
   });
 });
