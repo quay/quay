@@ -143,9 +143,12 @@ def run_mirror_sync(run_skopeo_mock, skopeo_calls, repo=None, create_tags_on_cop
     """Wire up skopeo side-effect, run the mirror worker, and assert all calls were consumed."""
     from workers.repomirrorworker.repomirrorworker import RepoMirrorWorker
 
+    expected_count = len(skopeo_calls)
+    run_skopeo_mock.reset_mock()
     run_skopeo_mock.side_effect = make_skopeo_side_effect(
         skopeo_calls, repo=repo, create_tags_on_copy=create_tags_on_copy
     )
     worker = RepoMirrorWorker()
     worker._process_mirrors()
     assert skopeo_calls == [], f"Unconsumed skopeo calls: {skopeo_calls}"
+    assert run_skopeo_mock.call_count == expected_count
