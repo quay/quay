@@ -349,6 +349,17 @@ export default function RepositoriesList(props: RepositoriesListProps) {
     <>
       <RepoListHeader shouldRender={currentOrg === null} />
       <PageSection hasBodyWrapper={false}>
+        {/* Set by the repository settings page after deleting a repository. It
+            is shown from navigation state because the shell clears alerts on
+            every route change. */}
+        {location.state?.deletedRepository && (
+          <Alert
+            variant="success"
+            isInline
+            title={`Successfully deleted repository ${location.state.deletedRepository}`}
+            style={{marginBottom: '1em'}}
+          />
+        )}
         <ErrorModal
           title="Repository deletion failed"
           error={err}

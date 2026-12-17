@@ -9,6 +9,10 @@ const mockUseQuayConfig = vi.hoisted(() =>
 const mockUseFetchOrganizationQuota = vi.hoisted(() =>
   vi.fn(() => ({organizationQuota: null})),
 );
+// Navigation state, as passed by `navigate('/repository', {state})`.
+const mockLocation = vi.hoisted(() => ({
+  state: null as null | {deletedRepository?: string},
+}));
 
 // Minimal stubs for hooks unrelated to the spinner logic
 // Breaks: RepositoriesList → Breadcrumb → NavigationPath → OrganizationsList → Organizations.scss (Sass compat issue in test env)
@@ -20,7 +24,12 @@ vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual('react-router-dom');
   return {
     ...actual,
-    useLocation: () => ({pathname: '/repository', search: '', hash: ''}),
+    useLocation: () => ({
+      pathname: '/repository',
+      search: '',
+      hash: '',
+      state: mockLocation.state,
+    }),
     Link: ({children, to}: {children: React.ReactNode; to: string}) => (
       <a href={to}>{children}</a>
     ),
@@ -98,6 +107,43 @@ const oneRepo = {
   size: 0,
   last_modified: 0,
 };
+
+describe('RepositoriesList — deleted repository confirmation (PROJQUAY-8935)', () => {
+  beforeEach(() => {
+    mockUseCurrentUser.mockReturnValue({
+      user: {username: 'testuser', can_create_repo: true, organizations: []},
+    });
+    mockUseSuperuserPermissions.mockReturnValue({isReadOnlySuperUser: false});
+    mockUseQuayConfig.mockReturnValue({
+      features: {QUOTA_MANAGEMENT: false, EDIT_QUOTA: false},
+    });
+    mockUseFetchOrganizationQuota.mockReturnValue({organizationQuota: null});
+    mockUseRepositories.mockReturnValue(baseReposHook);
+    mockPaginatedTable.mockReturnValue(basePaginatedReturn);
+  });
+
+  afterEach(() => {
+    mockLocation.state = null;
+  });
+
+  it('confirms a repository that was just deleted from its settings page', () => {
+    // The standalone shell clears alerts on every route change, so this page
+    // renders the confirmation itself from the navigation state.
+    mockLocation.state = {deletedRepository: 'myorg/myrepo'};
+
+    render(<RepositoriesList organizationName={null} />);
+
+    expect(
+      screen.getByText('Successfully deleted repository myorg/myrepo'),
+    ).toBeVisible();
+  });
+
+  it('shows no confirmation on a normal visit', () => {
+    render(<RepositoriesList organizationName={null} />);
+
+    expect(screen.queryByText(/Successfully deleted repository/)).toBeNull();
+  });
+});
 
 describe('RepositoriesList — search empty state (PROJQUAY-11217)', () => {
   beforeEach(() => {

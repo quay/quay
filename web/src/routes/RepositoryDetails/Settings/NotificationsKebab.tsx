@@ -30,18 +30,16 @@ export default function NotificationsKebab({
 }: NotificationsKebabProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
+  // Delete/enable outcomes are reported by the hook (not by effects here) so
+  // the toast survives this row unmounting, e.g. when the page changes.
   const {
     deleteNotifications,
-    errorDeletingNotification,
-    resetDeletingNotification,
     test,
     successTestingNotification,
     errorTestingNotification,
     resetTestingNotification,
     enableNotifications,
-    errorEnablingNotification,
-    resetEnablingNotification,
-  } = useUpdateNotifications(org, repo);
+  } = useUpdateNotifications(org, repo, {reportOutcomes: true});
 
   useEffect(() => {
     if (successTestingNotification) {
@@ -52,17 +50,6 @@ export default function NotificationsKebab({
 
   return (
     <>
-      <Conditional if={errorDeletingNotification}>
-        <AlertGroup isToast isLiveRegion>
-          <Alert
-            variant="danger"
-            title={`Unable to delete notification ${notification.title}`}
-            actionClose={
-              <AlertActionCloseButton onClose={resetDeletingNotification} />
-            }
-          />
-        </AlertGroup>
-      </Conditional>
       <Conditional if={errorTestingNotification}>
         <AlertGroup isToast isLiveRegion>
           <Alert
@@ -70,17 +57,6 @@ export default function NotificationsKebab({
             title={`Unable to test notification ${notification.title}`}
             actionClose={
               <AlertActionCloseButton onClose={resetTestingNotification} />
-            }
-          />
-        </AlertGroup>
-      </Conditional>
-      <Conditional if={errorEnablingNotification}>
-        <AlertGroup isToast isLiveRegion>
-          <Alert
-            variant="danger"
-            title={`Unable to enable notification ${notification.title}`}
-            actionClose={
-              <AlertActionCloseButton onClose={resetEnablingNotification} />
             }
           />
         </AlertGroup>

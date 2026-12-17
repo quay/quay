@@ -31,9 +31,21 @@ export default function Visibility(props: VisibilityProps) {
     return <Spinner size="md" />;
   }
 
+  // The tab is still open, so a failed change is reported here rather than as
+  // an alert (the hook only raises an alert if the user has already left).
+  const changeError = error ? (
+    <Alert
+      isInline
+      variant="danger"
+      title="Unable to change repository visibility"
+      style={{marginBottom: '1em'}}
+    />
+  ) : null;
+
   if (!props.repoDetails?.is_public) {
     return (
       <>
+        {changeError}
         <div
           data-testid="visibility-private-description"
           style={{paddingBottom: '1em'}}
@@ -105,6 +117,7 @@ export default function Visibility(props: VisibilityProps) {
     if (planRequired == null && !maxPrivateCountReached) {
       return (
         <>
+          {changeError}
           {publicRepoDescription}
           <Button
             data-testid="visibility-make-private-btn"

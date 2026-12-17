@@ -26,7 +26,7 @@ export default function CreateWebhookNotification(
     successCreatingNotification,
     errorCreatingNotification,
     resetCreatingNotification,
-  } = useUpdateNotifications(props.org, props.repo);
+  } = useUpdateNotifications(props.org, props.repo, {reportOutcomes: true});
 
   const isValidURL = (url: string) => {
     return url.startsWith('http://') || url.startsWith('https://');

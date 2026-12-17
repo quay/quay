@@ -24,7 +24,7 @@ export default function CreateSlackNotification(
     successCreatingNotification,
     errorCreatingNotification,
     resetCreatingNotification,
-  } = useUpdateNotifications(props.org, props.repo);
+  } = useUpdateNotifications(props.org, props.repo, {reportOutcomes: true});
 
   const isValidWebhookURL = (url: string) => {
     const regex =
