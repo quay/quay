@@ -1,0 +1,201 @@
+import hashlib
+import io
+import json
+import time
+
+import pytest
+
+from data.model import spam_ingress
+
+
+def _artifact(**overrides):
+    artifact = {
+        "version": "test-v1",
+        "training_corpus_version": "2-test",
+        "spam_prior": 0.5,
+        "ham_prior": 0.5,
+        "token_spam_counts": {"casino": 100},
+        "token_ham_counts": {"project": 100},
+        "spam_token_total": 100,
+        "ham_token_total": 100,
+        "vocabulary_size": 2,
+        "smoothing": 1.0,
+        "ingress_threshold": 0.9,
+        "ingress_thresholds": {"public": 0.9, "private": 0.98},
+        "feature_config": {
+            "token_pattern": spam_ingress.DEFAULT_TOKEN_PATTERN,
+            "include_repository_name": False,
+        },
+        "training_metrics": {
+            "example_count": 2,
+            "spam_examples": 1,
+            "ham_examples": 1,
+            "validation_status": "not_available",
+        },
+    }
+    artifact.update(overrides)
+    return json.dumps(artifact).encode("utf-8")
+
+
+def _checksum(content, key="classifier.json"):
+    return f"{hashlib.sha256(content).hexdigest()}  {key}\n".encode("utf-8")
+
+
+class FakeS3:
+    def __init__(self, artifact_bytes=None, checksum_bytes=None, etag='"etag-1"', head_error=None):
+        self.artifact_bytes = artifact_bytes
+        self.checksum_bytes = checksum_bytes
+        self.etag = etag
+        self.head_error = head_error
+        self.head_calls = 0
+        self.get_calls = 0
+
+    def head_object(self, Bucket, Key):
+        self.head_calls += 1
+        if self.head_error:
+            raise self.head_error
+        return {"ETag": self.etag, "ContentLength": len(self.artifact_bytes or b"")}
+
+    def get_object(self, Bucket, Key):
+        self.get_calls += 1
+        if Key.endswith(".sha256"):
+            return {"Body": io.BytesIO(self.checksum_bytes)}
+        return {"Body": io.BytesIO(self.artifact_bytes)}
+
+
+SPAM_CONTEXT = spam_ingress.SpamIngressContext(
+    namespace="devtable",
+    repository="spamrepo",
+    description="casino casino bonus https://spam.example",
+    visibility="public",
+    action="create",
+)
+
+
+def _s3_config():
+    return {
+        "SPAM_DETECTION_CLASSIFIER_S3_URI": "s3://bucket/spam-detection/promoted/classifier.json",
+        "SPAM_DETECTION_CLASSIFIER_PATH": None,
+    }
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(spam_ingress, "CACHE_PATH", str(tmp_path / "classifier.json"))
+    monkeypatch.setattr(spam_ingress, "REFRESH_SECONDS", 3600)
+    spam_ingress.clear_classifier_cache()
+
+
+def test_s3_refresh_downloads_artifact_and_checksum(monkeypatch):
+    artifact_bytes = _artifact()
+    fake = FakeS3(artifact_bytes, _checksum(artifact_bytes))
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+
+    decision = spam_ingress.evaluate_description(SPAM_CONTEXT, _s3_config())
+
+    assert not decision.allowed
+    assert decision.classifier_version == "test-v1"
+    assert fake.get_calls == 2
+    with open(spam_ingress.CACHE_PATH, "rb") as cache_file:
+        assert cache_file.read() == artifact_bytes
+
+
+def test_s3_refresh_skips_download_when_etag_is_unchanged(monkeypatch, tmp_path):
+    artifact_bytes = _artifact()
+    with open(spam_ingress.CACHE_PATH, "wb") as cache_file:
+        cache_file.write(artifact_bytes)
+    with open(f"{spam_ingress.CACHE_PATH}.meta", "w", encoding="utf-8") as metadata_file:
+        json.dump({"etag": "etag-1", "checked_at": 0, "version": "test-v1"}, metadata_file)
+
+    fake = FakeS3(artifact_bytes, _checksum(artifact_bytes), etag='"etag-1"')
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+
+    decision = spam_ingress.evaluate_description(SPAM_CONTEXT, _s3_config())
+
+    assert not decision.allowed
+    assert fake.head_calls == 1
+    assert fake.get_calls == 0
+
+
+def test_s3_refresh_within_interval_does_not_call_s3(monkeypatch):
+    artifact_bytes = _artifact()
+    with open(spam_ingress.CACHE_PATH, "wb") as cache_file:
+        cache_file.write(artifact_bytes)
+    with open(f"{spam_ingress.CACHE_PATH}.meta", "w", encoding="utf-8") as metadata_file:
+        json.dump(
+            {"etag": "etag-1", "checked_at": time.time(), "version": "test-v1"}, metadata_file
+        )
+
+    def fail_client(config):
+        raise AssertionError("S3 must not be called while the cache is fresh")
+
+    monkeypatch.setattr(spam_ingress, "_s3_client", fail_client)
+
+    decision = spam_ingress.evaluate_description(SPAM_CONTEXT, _s3_config())
+
+    assert not decision.allowed
+
+
+def test_s3_checksum_mismatch_keeps_cached_artifact(monkeypatch):
+    cached_bytes = _artifact()
+    with open(spam_ingress.CACHE_PATH, "wb") as cache_file:
+        cache_file.write(cached_bytes)
+    with open(f"{spam_ingress.CACHE_PATH}.meta", "w", encoding="utf-8") as metadata_file:
+        json.dump({"etag": "etag-old", "checked_at": 0, "version": "test-v1"}, metadata_file)
+
+    replacement_bytes = _artifact(version="test-v2", token_spam_counts={"casino": 1})
+    fake = FakeS3(replacement_bytes, _checksum(b"other content"))
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+
+    decision = spam_ingress.evaluate_description(SPAM_CONTEXT, _s3_config())
+
+    assert not decision.allowed
+    assert decision.classifier_version == "test-v1"
+    with open(spam_ingress.CACHE_PATH, "rb") as cache_file:
+        assert cache_file.read() == cached_bytes
+
+
+def test_s3_unavailable_without_cache_raises_unavailable(monkeypatch):
+    fake = FakeS3(head_error=RuntimeError("boom"))
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+
+    with pytest.raises(spam_ingress.SpamIngressUnavailable):
+        spam_ingress.evaluate_description(SPAM_CONTEXT, _s3_config())
+
+
+def test_s3_refresh_falls_back_to_image_artifact(monkeypatch, tmp_path):
+    fallback_path = tmp_path / "image-classifier.json"
+    fallback_bytes = _artifact()
+    fallback_path.write_bytes(fallback_bytes)
+
+    fake = FakeS3(head_error=RuntimeError("boom"))
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+
+    config = _s3_config()
+    config["SPAM_DETECTION_CLASSIFIER_PATH"] = str(fallback_path)
+
+    decision = spam_ingress.evaluate_description(SPAM_CONTEXT, config)
+
+    assert not decision.allowed
+    assert decision.classifier_version == "test-v1"
+
+
+def test_s3_refresh_rejects_oversized_artifact(monkeypatch):
+    artifact_bytes = _artifact()
+    fake = FakeS3(artifact_bytes, _checksum(artifact_bytes))
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+    monkeypatch.setattr(spam_ingress, "MAX_ARTIFACT_BYTES", 10)
+
+    with pytest.raises(spam_ingress.SpamIngressUnavailable):
+        spam_ingress.evaluate_description(SPAM_CONTEXT, _s3_config())
+
+
+def test_invalid_s3_uri_raises_unavailable(monkeypatch):
+    fake = FakeS3(_artifact(), _checksum(_artifact()))
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+
+    config = _s3_config()
+    config["SPAM_DETECTION_CLASSIFIER_S3_URI"] = "https://bucket/classifier.json"
+
+    with pytest.raises(spam_ingress.SpamIngressUnavailable):
+        spam_ingress.evaluate_description(SPAM_CONTEXT, config)

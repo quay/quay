@@ -92,6 +92,23 @@ spam_ingress_decisions = Counter(
     labelnames=["action", "outcome"],
 )
 
+spam_classifier_refresh = Counter(
+    "quay_spam_classifier_refresh_total",
+    "Spam classifier artifact refresh attempts",
+    labelnames=["result"],
+)
+
+spam_classifier_artifact_age = Gauge(
+    "quay_spam_classifier_artifact_age_seconds",
+    "Seconds since the spam classifier artifact was last verified against its source",
+)
+
+spam_classifier_version_info = Gauge(
+    "quay_spam_classifier_version_info",
+    "Loaded spam classifier artifact version",
+    labelnames=["version"],
+)
+
 request_duration = Histogram(
     "quay_request_duration_seconds",
     "seconds taken to process a request",

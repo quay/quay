@@ -1084,6 +1084,15 @@ class DefaultConfig(ImmutableConfig):
     SPAM_DETECTION_CLASSIFIER_VERSION = None
     SPAM_DETECTION_CLASSIFIER_SHA256 = None
 
+    # Optional S3 source for the ingress classifier. When set, Quay caches this
+    # object locally and refreshes it periodically instead of relying on an
+    # in-image artifact. The promoted object is written by quay-service-tool
+    # together with a .sha256 checksum file. Quay authenticates with boto3's
+    # default credential chain so pods can use short-lived credentials (for
+    # example IRSA web identity tokens).
+    SPAM_DETECTION_CLASSIFIER_S3_URI: Optional[str] = None
+    SPAM_DETECTION_CLASSIFIER_S3_REGION = "us-east-1"
+
     # Specific namespaces that be exceptions to the s3-cloudflare optimization
     # used for registry-proxy namespaces
     CDN_SPECIFIC_NAMESPACES: Optional[List[str]] = []
