@@ -2,6 +2,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
+from peewee import OP, SQL, Expression, NodeList, Value
 from prometheus_client import Counter, Gauge
 
 from data.database import QueueItem, db, db_for_update, db_random_func
@@ -41,6 +42,25 @@ queue_items_available_unlocked = Gauge(
 MINIMUM_EXTENSION = timedelta(seconds=20)
 DEFAULT_BATCH_SIZE = 1000
 
+LIKE_ESCAPE_CHAR = "!"
+
+
+def queue_name_prefix_match(prefix):
+    """
+    Returns a where clause matching queue items whose queue name starts with the given prefix.
+
+    `_` and `%` are valid in namespace and repository names but are wildcards in LIKE, so they
+    are escaped and the pattern carries an explicit ESCAPE clause. Without that, the prefix for
+    namespace `a_b` would also match the items of namespace `axb`.
+    """
+    escaped = (
+        prefix.replace(LIKE_ESCAPE_CHAR, LIKE_ESCAPE_CHAR * 2)
+        .replace("%", LIKE_ESCAPE_CHAR + "%")
+        .replace("_", LIKE_ESCAPE_CHAR + "_")
+    )
+    pattern = NodeList((Value(escaped + "%"), SQL("ESCAPE"), Value(LIKE_ESCAPE_CHAR)))
+    return Expression(QueueItem.queue_name, OP.ILIKE, pattern)
+
 
 class WorkQueue(object):
     """
@@ -69,15 +89,15 @@ class WorkQueue(object):
         return "/".join(name_list) + "/"
 
     @classmethod
-    def _running_jobs(cls, now, name_match_query):
+    def _running_jobs(cls, now, name_prefix):
         return cls._running_jobs_where(QueueItem.select(QueueItem.queue_name), now).where(
-            QueueItem.queue_name**name_match_query
+            queue_name_prefix_match(name_prefix)
         )
 
     @classmethod
-    def _available_jobs(cls, now, name_match_query):
+    def _available_jobs(cls, now, name_prefix):
         return cls._available_jobs_where(QueueItem.select(), now).where(
-            QueueItem.queue_name**name_match_query
+            queue_name_prefix_match(name_prefix)
         )
 
     @staticmethod
@@ -93,10 +113,8 @@ class WorkQueue(object):
         )
 
     @classmethod
-    def _available_jobs_not_running(cls, now, name_match_query, running_query):
-        return cls._available_jobs(now, name_match_query).where(
-            ~(QueueItem.queue_name << running_query)
-        )
+    def _available_jobs_not_running(cls, now, name_prefix, running_query):
+        return cls._available_jobs(now, name_prefix).where(~(QueueItem.queue_name << running_query))
 
     def num_alive_jobs(self, canonical_name_list):
         """
@@ -107,11 +125,11 @@ class WorkQueue(object):
             return name.lstrip("/")
 
         canonical_name_list = list(map(strip_slash, canonical_name_list))
-        canonical_name_query = "/".join([self._queue_name] + canonical_name_list) + "%"
+        canonical_name_prefix = "/".join([self._queue_name] + canonical_name_list)
 
         return (
             QueueItem.select()
-            .where(QueueItem.queue_name**canonical_name_query)
+            .where(queue_name_prefix_match(canonical_name_prefix))
             .where(QueueItem.retries_remaining > 0)
             .count()
         )
@@ -130,13 +148,13 @@ class WorkQueue(object):
         canonical_name_list = list(map(strip_slash, canonical_name_list))
 
         available = self._available_jobs(
-            available_max_time, "/".join([self._queue_name] + canonical_name_list) + "%"
+            available_max_time, "/".join([self._queue_name] + canonical_name_list)
         )
 
         return available.where(QueueItem.available_after >= available_min_time).count()
 
-    def _name_match_query(self):
-        return "%s%%" % self._canonical_name([self._queue_name] + self._canonical_name_match_list)
+    def _name_prefix(self):
+        return self._canonical_name([self._queue_name] + self._canonical_name_match_list)
 
     @staticmethod
     def _item_by_id_for_update(queue_id):
@@ -144,16 +162,16 @@ class WorkQueue(object):
 
     def get_metrics(self):
         now = datetime.utcnow()
-        name_match_query = self._name_match_query()
+        name_prefix = self._name_prefix()
 
-        running_query = self._running_jobs(now, name_match_query)
+        running_query = self._running_jobs(now, name_prefix)
         running_count = running_query.distinct().count()
 
-        available_query = self._available_jobs(now, name_match_query)
+        available_query = self._available_jobs(now, name_prefix)
         available_count = available_query.select(QueueItem.queue_name).distinct().count()
 
         available_not_running_query = self._available_jobs_not_running(
-            now, name_match_query, running_query
+            now, name_prefix, running_query
         )
         available_not_running_count = (
             available_not_running_query.select(QueueItem.queue_name).distinct().count()
@@ -187,8 +205,8 @@ class WorkQueue(object):
             return False
 
         subpath_query = "%s/" % subpath if subpath else ""
-        queue_prefix = "%s/%s/%s%%" % (self._queue_name, namespace, subpath_query)
-        return QueueItem.delete().where(QueueItem.queue_name**queue_prefix).execute()
+        queue_prefix = "%s/%s/%s" % (self._queue_name, namespace, subpath_query)
+        return QueueItem.delete().where(queue_name_prefix_match(queue_prefix)).execute()
 
     def alive(self, canonical_name_list):
         """
@@ -259,7 +277,7 @@ class WorkQueue(object):
 
         If none, return None.
         """
-        name_match_query = self._name_match_query()
+        name_prefix = self._name_prefix()
 
         try:
             if ordering_required:
@@ -271,12 +289,12 @@ class WorkQueue(object):
                 # that are available=False, only one instance's update will succeed, and
                 # it will have a changed row count of 1. Instances that have 0 changed
                 # rows know that another instance is already handling that item.
-                running = self._running_jobs(now, name_match_query)
-                avail = self._available_jobs_not_running(now, name_match_query, running)
+                running = self._running_jobs(now, name_prefix)
+                avail = self._available_jobs_not_running(now, name_prefix, running)
                 return avail.order_by(QueueItem.id).get()
             else:
                 # If we don't require ordering, we grab a random item from any of the first 50 available.
-                subquery = self._available_jobs(now, name_match_query).limit(50).alias("j1")
+                subquery = self._available_jobs(now, name_prefix).limit(50).alias("j1")
                 return (
                     QueueItem.select()
                     .join(subquery, on=QueueItem.id == subquery.c.id)
