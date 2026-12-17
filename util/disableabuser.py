@@ -11,7 +11,7 @@ from data.database import (
     RepositoryBuildTrigger,
 )
 from data.model import db_transaction
-from data.queue import WorkQueue
+from data.queue import WorkQueue, queue_name_prefix_match
 
 
 def ask_disable_namespace(username, queue_name):
