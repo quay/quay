@@ -993,6 +993,11 @@ class DefaultConfig(ImmutableConfig):
     # Feature Flag: Enable a background worker to check and download missing placeholder blobs
     FEATURE_PROXY_CACHE_BLOB_DOWNLOAD = True
 
+    # Feature Flag: Enable the system metrics collector, a lightweight sidecar that
+    # samples gunicorn socket queue depth via /proc/net/unix and pushes the metrics
+    # to the Prometheus Pushgateway (PROMETHEUS_PUSHGATEWAY_URL).
+    FEATURE_SYSTEM_METRICS_COLLECTOR = False
+
     # Feature Flag: Use Red Hat Export Compliance Service during Red Hat SSO (only used in Quay.io)
     FEATURE_EXPORT_COMPLIANCE = False
 

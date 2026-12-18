@@ -158,6 +158,7 @@ var knownUnmapped = map[string]bool{
 	"FEATURE_SPAM_DETECTION":                        true,
 	"FEATURE_SUPERUSERS_ORG_CREATION_ONLY":          true,
 	"FEATURE_SUPERUSER_CONFIGDUMP":                  true,
+	"FEATURE_SYSTEM_METRICS_COLLECTOR":              true,
 	"FEATURE_UI":                                    true,
 	"FEATURE_UI_DELAY_AFTER_WRITE":                  true,
 	"FEATURE_UI_MODELCARD":                          true,

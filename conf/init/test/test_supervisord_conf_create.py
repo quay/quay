@@ -15,6 +15,7 @@ from ..supervisord_conf_create import (
     MAX_GUNICORN_TIMEOUT,
     QUAY_OVERRIDE_SERVICES,
     QUAY_SERVICES,
+    enable_config_gated_services,
     limit_services,
     override_services,
     registry_services,
@@ -117,6 +118,44 @@ class TestGunicornTimeouts:
 
     def test_max_gunicorn_timeout_is_300(self):
         assert MAX_GUNICORN_TIMEOUT == 300
+
+
+class TestSystemMetricsCollector:
+    def test_disabled_by_default(self):
+        config = registry_services()
+        enable_config_gated_services(config, {})
+        assert config["system-metrics-collector"]["autostart"] == "false"
+
+    def test_enabled_by_feature_flag(self):
+        config = registry_services()
+        enable_config_gated_services(config, {"FEATURE_SYSTEM_METRICS_COLLECTOR": True})
+        assert config["system-metrics-collector"]["autostart"] == "true"
+
+    def test_quay_services_still_restricts(self):
+        config = registry_services()
+        enable_config_gated_services(config, {"FEATURE_SYSTEM_METRICS_COLLECTOR": True})
+        limit_services(config, ["gunicorn-registry"])
+        assert config["system-metrics-collector"]["autostart"] == "false"
+
+    def test_override_services_takes_precedence(self):
+        config = registry_services()
+        enable_config_gated_services(config, {"FEATURE_SYSTEM_METRICS_COLLECTOR": True})
+        override_services(config, ["system-metrics-collector=false"])
+        assert config["system-metrics-collector"]["autostart"] == "false"
+
+    def test_renders_pushgateway_url(self):
+        config = registry_services()
+        rendered = render_supervisord_conf(
+            config, system_metrics_pushgateway_url="http://pushgw.example.com:9091"
+        )
+        assert 'SYSTEM_METRICS_PUSHGATEWAY_URL="http://pushgw.example.com:9091"' in rendered
+
+    def test_renders_default_pushgateway_url_without_extra_var(self):
+        # extra_vars omitted: jinja renders an empty string, and the worker
+        # itself falls back to http://localhost:9091.
+        config = registry_services()
+        rendered = render_supervisord_conf(config)
+        assert 'SYSTEM_METRICS_PUSHGATEWAY_URL=""' in rendered
 
     def test_config_yaml_reaches_gunicorn_commands(self, tmp_path):
         """Exercise load_app_config() and the __main__ wiring end-to-end via a real config.yaml."""
