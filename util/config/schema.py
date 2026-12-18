@@ -357,6 +357,11 @@ CONFIG_SCHEMA = {
             "description": "Whether to enable a background worker to download placeholder blobs. Defaults to True",
             "x-example": True,
         },
+        "FEATURE_SYSTEM_METRICS_COLLECTOR": {
+            "type": "boolean",
+            "description": "Whether to run the system metrics collector, which samples gunicorn socket queue depth and pushes the metrics to the Prometheus Pushgateway. Defaults to False",
+            "x-example": False,
+        },
         "GUNICORN_REGISTRY_TIMEOUT": {
             "type": "integer",
             "minimum": 30,

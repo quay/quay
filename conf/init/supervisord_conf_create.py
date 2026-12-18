@@ -109,12 +109,23 @@ def override_services(config, override_services):
             config[service]["autostart"] = "false"
 
 
+def enable_config_gated_services(config, app_config):
+    """Enable services that are turned on via config.yaml keys.
+
+    Runs before QUAY_SERVICES/QUAY_OVERRIDE_SERVICES are applied so those
+    environment variables still take precedence over config.yaml.
+    """
+    if app_config.get("FEATURE_SYSTEM_METRICS_COLLECTOR", False):
+        config["system-metrics-collector"]["autostart"] = "true"
+
+
 if __name__ == "__main__":
     config = registry_services()
-    limit_services(config, QUAY_SERVICES)
-    override_services(config, QUAY_OVERRIDE_SERVICES)
 
     app_config = load_app_config()
+    enable_config_gated_services(config, app_config)
+    limit_services(config, QUAY_SERVICES)
+    override_services(config, QUAY_OVERRIDE_SERVICES)
 
     generate_supervisord_config(
         os.path.join(QUAYCONF_DIR, "supervisord.conf"),
@@ -125,4 +136,6 @@ if __name__ == "__main__":
             app_config.get("GUNICORN_REGISTRY_TIMEOUT", 30), MAX_GUNICORN_TIMEOUT
         ),
         gunicorn_web_timeout=min(app_config.get("GUNICORN_WEB_TIMEOUT", 30), MAX_GUNICORN_TIMEOUT),
+        system_metrics_pushgateway_url=app_config.get("PROMETHEUS_PUSHGATEWAY_URL")
+        or "http://localhost:9091",
     )

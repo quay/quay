@@ -1,5 +1,7 @@
+import math
 import os
 import tempfile
+import threading
 import time
 from unittest.mock import patch
 
@@ -7,7 +9,10 @@ import pytest
 
 from workers.system_metrics_collector import (
     _build_registry,
+    _env_int,
     _push,
+    _push_loop,
+    _push_window_maxima,
     _read_proc_net_unix,
     _sample,
 )
@@ -40,6 +45,10 @@ def _write_tmp_proc(content):
     f.write(content)
     f.close()
     return f.name
+
+
+def _value(registry, name, labels):
+    return registry.get_sample_value(name, labels)
 
 
 class TestReadProcNetUnix:
@@ -96,18 +105,48 @@ class TestBuildRegistry:
         registry, metrics, hostname = _build_registry()
         expected = [
             "queue_depth",
+            "queue_depth_max",
             "queue_depth_hist",
             "active_connections",
             "socket_present",
             "collector_errors",
             "last_sample_timestamp",
+            "maxima",
+            "maxima_lock",
         ]
         for name in expected:
             assert name in metrics
 
+    def test_maxima_start_at_zero(self):
+        _, metrics, _ = _build_registry()
+        with metrics["maxima_lock"]:
+            assert all(value == 0 for value in metrics["maxima"].values())
+
     def test_hostname_is_set(self):
         _, _, hostname = _build_registry()
         assert hostname and len(hostname) > 0
+
+
+class TestEnvInt:
+    def test_returns_default_when_unset(self, monkeypatch):
+        monkeypatch.delenv("SOME_INTERVAL", raising=False)
+        assert _env_int("SOME_INTERVAL", 5) == 5
+
+    def test_returns_default_when_empty(self, monkeypatch):
+        monkeypatch.setenv("SOME_INTERVAL", "")
+        assert _env_int("SOME_INTERVAL", 5) == 5
+
+    def test_parses_valid_value(self, monkeypatch):
+        monkeypatch.setenv("SOME_INTERVAL", "7")
+        assert _env_int("SOME_INTERVAL", 5) == 7
+
+    def test_clamps_to_minimum_of_one(self, monkeypatch):
+        monkeypatch.setenv("SOME_INTERVAL", "0")
+        assert _env_int("SOME_INTERVAL", 5) == 1
+
+    def test_falls_back_on_malformed_value(self, monkeypatch):
+        monkeypatch.setenv("SOME_INTERVAL", "5s")
+        assert _env_int("SOME_INTERVAL", 5) == 5
 
 
 class TestSample:
@@ -119,12 +158,20 @@ class TestSample:
             "/tmp/gunicorn_registry.sock": {"pending": 5, "active": 2},
             "/tmp/gunicorn_web.sock": {"pending": 0, "active": 1},
         }
-        _, metrics, hostname = _build_registry()
+        registry, metrics, hostname = _build_registry()
 
         _sample(metrics, hostname)
 
-        assert metrics["queue_depth"].labels(host=hostname, socket="registry")._value.get() == 5.0
-        assert metrics["queue_depth"].labels(host=hostname, socket="web")._value.get() == 0.0
+        assert (
+            _value(
+                registry, "gunicorn_socket_queue_depth", {"host": hostname, "socket": "registry"}
+            )
+            == 5.0
+        )
+        assert (
+            _value(registry, "gunicorn_socket_queue_depth", {"host": hostname, "socket": "web"})
+            == 0.0
+        )
 
     @patch("workers.system_metrics_collector._read_proc_net_unix")
     @patch("workers.system_metrics_collector.os.path.exists")
@@ -133,13 +180,16 @@ class TestSample:
         mock_read.return_value = {
             "/tmp/gunicorn_registry.sock": {"pending": 75, "active": 0},
         }
-        _, metrics, hostname = _build_registry()
+        registry, metrics, hostname = _build_registry()
 
         _sample(metrics, hostname)
         _sample(metrics, hostname)
 
-        hist = metrics["queue_depth_hist"].labels(host=hostname, socket="registry")
-        assert hist._sum.get() == 150.0  # 75 + 75
+        labels = {"host": hostname, "socket": "registry"}
+        assert (
+            _value(registry, "gunicorn_socket_queue_depth_samples_sum", labels) == 150.0
+        )  # 75 + 75
+        assert _value(registry, "gunicorn_socket_queue_depth_samples_count", labels) == 2.0
 
     @patch("workers.system_metrics_collector._read_proc_net_unix")
     @patch("workers.system_metrics_collector.os.path.exists")
@@ -148,12 +198,16 @@ class TestSample:
         mock_read.return_value = {
             "/tmp/gunicorn_registry.sock": {"pending": 0, "active": 10},
         }
-        _, metrics, hostname = _build_registry()
+        registry, metrics, hostname = _build_registry()
 
         _sample(metrics, hostname)
 
         assert (
-            metrics["active_connections"].labels(host=hostname, socket="registry")._value.get()
+            _value(
+                registry,
+                "gunicorn_socket_active_connections",
+                {"host": hostname, "socket": "registry"},
+            )
             == 10.0
         )
 
@@ -162,52 +216,143 @@ class TestSample:
     def test_socket_not_present(self, mock_exists, mock_read):
         mock_exists.return_value = False
         mock_read.return_value = {}
-        _, metrics, hostname = _build_registry()
+        registry, metrics, hostname = _build_registry()
 
         _sample(metrics, hostname)
 
-        assert metrics["socket_present"].labels(host=hostname, socket="registry")._value.get() == 0
-        assert metrics["queue_depth"].labels(host=hostname, socket="registry")._value.get() == 0
+        labels = {"host": hostname, "socket": "registry"}
+        assert _value(registry, "gunicorn_socket_present", labels) == 0.0
+        assert _value(registry, "gunicorn_socket_queue_depth", labels) == 0.0
 
     @patch("workers.system_metrics_collector._read_proc_net_unix")
     @patch("workers.system_metrics_collector.os.path.exists")
     def test_updates_timestamp(self, mock_exists, mock_read):
         mock_exists.return_value = True
         mock_read.return_value = {}
-        _, metrics, hostname = _build_registry()
+        registry, metrics, hostname = _build_registry()
 
         before = time.time()
         _sample(metrics, hostname)
         after = time.time()
 
-        ts = metrics["last_sample_timestamp"].labels(host=hostname)._value.get()
+        ts = _value(
+            registry, "system_metrics_collector_last_sample_timestamp_seconds", {"host": hostname}
+        )
         assert before <= ts <= after
 
     @patch("workers.system_metrics_collector._read_proc_net_unix")
-    def test_procfs_failure_increments_errors_and_skips_timestamp(self, mock_read):
-        mock_read.side_effect = OSError("permission denied")
+    @patch("workers.system_metrics_collector.os.path.exists")
+    def test_tracks_window_maxima(self, mock_exists, mock_read):
+        mock_exists.return_value = True
+        mock_read.side_effect = [
+            {"/tmp/gunicorn_registry.sock": {"pending": 5, "active": 0}},
+            {"/tmp/gunicorn_registry.sock": {"pending": 75, "active": 0}},
+            {"/tmp/gunicorn_registry.sock": {"pending": 20, "active": 0}},
+        ]
         _, metrics, hostname = _build_registry()
 
         _sample(metrics, hostname)
+        _sample(metrics, hostname)
+        _sample(metrics, hostname)
 
-        assert metrics["collector_errors"].labels(host=hostname)._value.get() == 1.0
-        assert metrics["last_sample_timestamp"].labels(host=hostname)._value.get() == 0.0
+        with metrics["maxima_lock"]:
+            assert metrics["maxima"]["registry"] == 75
+
+    @patch("workers.system_metrics_collector._read_proc_net_unix")
+    def test_procfs_failure_increments_errors_and_marks_gauges_nan(self, mock_read):
+        mock_read.side_effect = OSError("permission denied")
+        registry, metrics, hostname = _build_registry()
+
+        _sample(metrics, hostname)
+
+        assert _value(registry, "system_metrics_collector_errors_total", {"host": hostname}) == 1.0
+        # The timestamp gauge is never set, so it has no sample at all.
+        assert (
+            _value(
+                registry,
+                "system_metrics_collector_last_sample_timestamp_seconds",
+                {"host": hostname},
+            )
+            is None
+        )
+        # Current-value gauges are NaN rather than stale values.
+        for socket_name in ("registry", "web", "secscan"):
+            labels = {"host": hostname, "socket": socket_name}
+            for metric in (
+                "gunicorn_socket_queue_depth",
+                "gunicorn_socket_active_connections",
+                "gunicorn_socket_present",
+            ):
+                assert math.isnan(_value(registry, metric, labels))
 
 
 class TestPush:
     @patch("workers.system_metrics_collector.push_to_gateway")
     def test_successful_push(self, mock_push):
-        _, metrics, hostname = _build_registry()
+        registry, metrics, hostname = _build_registry()
 
-        _push(None, metrics, hostname)
+        assert _push(registry, metrics, hostname) is True
 
         mock_push.assert_called_once()
+
+    @patch("workers.system_metrics_collector.push_to_gateway")
+    def test_push_uses_configured_timeout(self, mock_push):
+        registry, metrics, hostname = _build_registry()
+
+        _push(registry, metrics, hostname)
+
+        assert mock_push.call_args.kwargs["timeout"] > 0
 
     @patch("workers.system_metrics_collector.push_to_gateway")
     def test_pushgateway_failure_increments_errors(self, mock_push):
         mock_push.side_effect = Exception("connection refused")
         registry, metrics, hostname = _build_registry()
 
-        _push(registry, metrics, hostname)
+        assert _push(registry, metrics, hostname) is False
 
-        assert metrics["collector_errors"].labels(host=hostname)._value.get() == 1.0
+        assert _value(registry, "system_metrics_collector_errors_total", {"host": hostname}) == 1.0
+
+
+class TestPushWindowMaxima:
+    @patch("workers.system_metrics_collector.push_to_gateway")
+    @patch("workers.system_metrics_collector.os.path.exists")
+    @patch("workers.system_metrics_collector._read_proc_net_unix")
+    def test_publishes_max_and_resets_window(self, mock_read, mock_exists, mock_push):
+        mock_exists.return_value = True
+        mock_read.return_value = {"/tmp/gunicorn_registry.sock": {"pending": 75, "active": 0}}
+        registry, metrics, hostname = _build_registry()
+
+        _sample(metrics, hostname)
+        _push_window_maxima(registry, metrics, hostname)
+
+        labels = {"host": hostname, "socket": "registry"}
+        assert _value(registry, "gunicorn_socket_queue_depth_max", labels) == 75.0
+        with metrics["maxima_lock"]:
+            assert metrics["maxima"]["registry"] == 0
+
+    @patch("workers.system_metrics_collector.push_to_gateway")
+    @patch("workers.system_metrics_collector.os.path.exists")
+    @patch("workers.system_metrics_collector._read_proc_net_unix")
+    def test_merges_maxima_back_on_failed_push(self, mock_read, mock_exists, mock_push):
+        mock_exists.return_value = True
+        mock_read.return_value = {"/tmp/gunicorn_registry.sock": {"pending": 75, "active": 0}}
+        mock_push.side_effect = Exception("connection refused")
+        registry, metrics, hostname = _build_registry()
+
+        _sample(metrics, hostname)
+        _push_window_maxima(registry, metrics, hostname)
+
+        with metrics["maxima_lock"]:
+            assert metrics["maxima"]["registry"] == 75
+
+
+class TestPushLoop:
+    @patch("workers.system_metrics_collector._push_window_maxima")
+    def test_pushes_until_stopped(self, mock_push_maxima):
+        registry, metrics, hostname = _build_registry()
+
+        stop_event = threading.Event()
+        stop_event.set()  # already stopped: loop body must never run
+        _push_loop(registry, metrics, hostname, stop_event)
+
+        mock_push_maxima.assert_not_called()
