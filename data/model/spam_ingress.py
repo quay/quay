@@ -28,6 +28,7 @@ REFRESH_SECONDS = 3600
 FAILURE_RETRY_SECONDS = 60
 CACHE_PATH = "/tmp/spam-detection/classifier.json"
 MAX_ARTIFACT_BYTES = 25 * 1024 * 1024
+CHECKSUM_MAX_BYTES = 4096
 S3_CONNECT_TIMEOUT_SECONDS = 3
 S3_READ_TIMEOUT_SECONDS = 5
 HYPERLINK_PATTERN = re.compile(r"\bhttps?://[^\s<>()]+", re.IGNORECASE)
@@ -204,6 +205,18 @@ def _validate_artifact_schema(artifact):
     if artifact["vocabulary_size"] <= 0:
         raise SpamIngressUnavailable("Classifier vocabulary size must be greater than zero")
 
+    for field in ("token_spam_counts", "token_ham_counts"):
+        for count in artifact[field].values():
+            if (
+                isinstance(count, bool)
+                or not isinstance(count, (int, float))
+                or not math.isfinite(count)
+                or count < 0
+            ):
+                raise SpamIngressUnavailable(
+                    f"Spam classifier artifact field has invalid token counts: {field}"
+                )
+
 
 def _feature_config_int(feature_config, field, default):
     value = feature_config.get(field, default)
@@ -356,7 +369,14 @@ def _download_classifier(config, s3_uri, cache_path):
 
     etag = _normalize_etag(head.get("ETag"))
     metadata = _read_cache_metadata(cache_path)
-    if etag and metadata and metadata.get("etag") == etag and os.path.exists(cache_path):
+    if (
+        etag
+        and metadata
+        and metadata.get("etag") == etag
+        and metadata.get("sha256")
+        and os.path.exists(cache_path)
+        and _file_sha256(cache_path) == metadata["sha256"]
+    ):
         now = time.time()
         metadata["checked_at"] = now
         metadata["verified_at"] = now
@@ -371,13 +391,11 @@ def _download_classifier(config, s3_uri, cache_path):
         raise SpamIngressUnavailable("Classifier artifact exceeds the maximum allowed size")
 
     try:
-        artifact_bytes = _s3_object_bytes(client, bucket, key)
-        checksum_bytes = _s3_object_bytes(client, bucket, f"{key}.sha256")
+        artifact_bytes = _s3_object_bytes(client, bucket, key, max_bytes)
+        checksum_bytes = _s3_object_bytes(client, bucket, f"{key}.sha256", CHECKSUM_MAX_BYTES)
     except Exception as exc:
         raise SpamIngressUnavailable(f"Unable to download classifier artifact: {exc}") from exc
 
-    if len(artifact_bytes) > max_bytes:
-        raise SpamIngressUnavailable("Classifier artifact exceeds the maximum allowed size")
     _verify_checksum_file(artifact_bytes, checksum_bytes, key)
     expected_sha256 = config.get("SPAM_DETECTION_CLASSIFIER_SHA256")
     if (
@@ -450,8 +468,15 @@ def _s3_client(config):
     return boto3.client("s3", **kwargs)
 
 
-def _s3_object_bytes(client, bucket, key):
-    return client.get_object(Bucket=bucket, Key=key)["Body"].read()
+def _s3_object_bytes(client, bucket, key, max_bytes):
+    body = client.get_object(Bucket=bucket, Key=key)["Body"]
+    try:
+        content = body.read(max_bytes + 1)
+    finally:
+        body.close()
+    if len(content) > max_bytes:
+        raise SpamIngressUnavailable("Classifier artifact exceeds the maximum allowed size")
+    return content
 
 
 def _verify_checksum_file(artifact_bytes, checksum_bytes, key):
@@ -472,6 +497,17 @@ def _normalize_etag(value):
     if not value:
         return None
     return value.strip('"')
+
+
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as cached_file:
+            for chunk in iter(lambda: cached_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 def _cache_metadata_path(cache_path):
@@ -541,13 +577,21 @@ def _release_refresh_lock(lock_file):
 
 
 def _invalidate_cached_artifact(config, path):
-    """Force the next refresh to re-download after a corrupt cache read."""
+    """Force the next refresh to re-download after a corrupt cache read.
+
+    The retry timestamp is preserved so a corrupt cache cannot defeat the
+    failure backoff while S3 is unavailable.
+    """
     if not config.get("SPAM_DETECTION_CLASSIFIER_S3_URI"):
         return
-    try:
-        os.unlink(_cache_metadata_path(path))
-    except OSError:
-        pass
+    metadata = _read_cache_metadata(path) or {}
+    metadata["etag"] = None
+    metadata["sha256"] = None
+    metadata["version"] = None
+    if metadata.get("last_result") != "failure":
+        metadata["checked_at"] = time.time()
+        metadata["last_result"] = "failure"
+    _write_cache_metadata(path, metadata)
 
 
 def _publish_artifact_metrics(metadata):
