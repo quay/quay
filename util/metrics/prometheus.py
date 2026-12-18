@@ -98,9 +98,9 @@ spam_classifier_refresh = Counter(
     labelnames=["result"],
 )
 
-spam_classifier_artifact_age = Gauge(
-    "quay_spam_classifier_artifact_age_seconds",
-    "Seconds since the spam classifier artifact was last verified against its source",
+spam_classifier_last_verified = Gauge(
+    "quay_spam_classifier_last_verified_timestamp_seconds",
+    "Unix timestamp of the last successful verification of the spam classifier artifact",
 )
 
 spam_classifier_version_info = Gauge(

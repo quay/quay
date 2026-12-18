@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
 from util.metrics.prometheus import (
-    spam_classifier_artifact_age,
+    spam_classifier_last_verified,
     spam_classifier_refresh,
     spam_classifier_version_info,
 )
@@ -25,6 +25,7 @@ DEFAULT_CLASSIFICATION_WINDOW_STRIDE = 64
 MAX_CLASSIFICATION_WINDOW_TOKENS = 4096
 DEFAULT_S3_REGION = "us-east-1"
 REFRESH_SECONDS = 3600
+FAILURE_RETRY_SECONDS = 60
 CACHE_PATH = "/tmp/spam-detection/classifier.json"
 MAX_ARTIFACT_BYTES = 25 * 1024 * 1024
 S3_CONNECT_TIMEOUT_SECONDS = 3
@@ -294,15 +295,9 @@ def _classifier_path(config):
 
 
 def _refresh_classifier_cache(config, s3_uri, cache_path):
-    refresh_seconds = REFRESH_SECONDS
-
     now = time.time()
     metadata = _read_cache_metadata(cache_path)
-    if (
-        os.path.exists(cache_path)
-        and metadata
-        and now - metadata.get("checked_at", 0) < refresh_seconds
-    ):
+    if not _refresh_is_due(cache_path, metadata, now):
         _publish_artifact_metrics(metadata)
         return
 
@@ -315,22 +310,38 @@ def _refresh_classifier_cache(config, s3_uri, cache_path):
     try:
         now = time.time()
         metadata = _read_cache_metadata(cache_path)
-        if (
-            os.path.exists(cache_path)
-            and metadata
-            and now - metadata.get("checked_at", 0) < refresh_seconds
-        ):
+        if not _refresh_is_due(cache_path, metadata, now):
             _publish_artifact_metrics(metadata)
             return
         _download_classifier(config, s3_uri, cache_path)
     except SpamIngressUnavailable as exc:
+        _record_refresh_failure(cache_path)
         spam_classifier_refresh.labels(result="failure").inc()
         logger.warning("Unable to refresh spam classifier artifact from %s: %s", s3_uri, exc)
     except Exception:
+        _record_refresh_failure(cache_path)
         spam_classifier_refresh.labels(result="failure").inc()
         logger.exception("Unexpected error refreshing spam classifier artifact from %s", s3_uri)
     finally:
         _release_refresh_lock(lock_file)
+
+
+def _refresh_is_due(cache_path, metadata, now):
+    if not metadata:
+        return True
+    checked_at = metadata.get("checked_at", 0)
+    if metadata.get("last_result") == "failure":
+        return now - checked_at >= FAILURE_RETRY_SECONDS
+    return not os.path.exists(cache_path) or now - checked_at >= REFRESH_SECONDS
+
+
+def _record_refresh_failure(cache_path):
+    metadata = _read_cache_metadata(cache_path) or {}
+    if "verified_at" not in metadata and metadata.get("last_result") != "failure":
+        metadata["verified_at"] = metadata.get("checked_at")
+    metadata["checked_at"] = time.time()
+    metadata["last_result"] = "failure"
+    _write_cache_metadata(cache_path, metadata)
 
 
 def _download_classifier(config, s3_uri, cache_path):
@@ -346,7 +357,10 @@ def _download_classifier(config, s3_uri, cache_path):
     etag = _normalize_etag(head.get("ETag"))
     metadata = _read_cache_metadata(cache_path)
     if etag and metadata and metadata.get("etag") == etag and os.path.exists(cache_path):
-        metadata["checked_at"] = time.time()
+        now = time.time()
+        metadata["checked_at"] = now
+        metadata["verified_at"] = now
+        metadata["last_result"] = "unchanged"
         _write_cache_metadata(cache_path, metadata)
         spam_classifier_refresh.labels(result="unchanged").inc()
         _publish_artifact_metrics(metadata)
@@ -365,25 +379,34 @@ def _download_classifier(config, s3_uri, cache_path):
     if len(artifact_bytes) > max_bytes:
         raise SpamIngressUnavailable("Classifier artifact exceeds the maximum allowed size")
     _verify_checksum_file(artifact_bytes, checksum_bytes, key)
+    expected_sha256 = config.get("SPAM_DETECTION_CLASSIFIER_SHA256")
+    if (
+        expected_sha256
+        and hashlib.sha256(artifact_bytes).hexdigest().lower() != expected_sha256.lower()
+    ):
+        raise SpamIngressUnavailable("Spam classifier artifact checksum mismatch")
 
     try:
         artifact = json.loads(artifact_bytes.decode("utf-8"))
         if not isinstance(artifact, dict):
             raise ValueError("artifact must be a JSON object")
-        _validate_artifact_schema(artifact)
-    except (UnicodeDecodeError, TypeError, ValueError) as exc:
+        classifier = BayesianSpamClassifier(artifact)
+    except (UnicodeDecodeError, TypeError, ValueError, re.error) as exc:
         raise SpamIngressUnavailable("Invalid spam classifier artifact") from exc
 
     expected_version = config.get("SPAM_DETECTION_CLASSIFIER_VERSION")
-    if expected_version and artifact.get("version") != expected_version:
+    if expected_version and classifier.version != expected_version:
         raise SpamIngressUnavailable("Spam classifier artifact version mismatch")
 
     _write_cache(cache_path, artifact_bytes)
+    now = time.time()
     metadata = {
         "etag": etag,
-        "checked_at": time.time(),
+        "checked_at": now,
+        "verified_at": now,
+        "last_result": "success",
         "sha256": hashlib.sha256(artifact_bytes).hexdigest(),
-        "version": artifact.get("version"),
+        "version": classifier.version,
     }
     _write_cache_metadata(cache_path, metadata)
     spam_classifier_refresh.labels(result="success").inc()
@@ -532,9 +555,11 @@ def _publish_artifact_metrics(metadata):
 
     if not metadata:
         return
-    checked_at = metadata.get("checked_at")
-    if isinstance(checked_at, (int, float)):
-        spam_classifier_artifact_age.set(max(0.0, time.time() - checked_at))
+    verified_at = metadata.get("verified_at")
+    if verified_at is None and metadata.get("last_result") != "failure":
+        verified_at = metadata.get("checked_at")
+    if isinstance(verified_at, (int, float)):
+        spam_classifier_last_verified.set(float(verified_at))
     version = metadata.get("version")
     if not version:
         return
