@@ -1,4 +1,5 @@
 import re
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from jsonschema import ValidationError
@@ -12,6 +13,7 @@ from data.database import (
     Repository,
     RepositoryState,
     User,
+    db_for_update,
     db_transaction,
     uuid_generator,
 )
@@ -31,6 +33,17 @@ VALID_ARCHITECTURES = {"amd64", "arm64", "ppc64le", "s390x"}
 # We need to increase the MAX_SYNC_DURATION because for certain very big images, 2 hours might not be enough
 # Previous value: 2 hours
 MAX_SYNC_DURATION = 60 * 60 * 12  # 12 Hours
+
+
+def _expired_sync_filter(now):
+    """Match enabled, due mirror jobs whose previous claim has expired."""
+    return (
+        (RepoMirrorConfig.sync_start_date <= now)
+        & (RepoMirrorConfig.sync_retries_remaining > 0)
+        & (RepoMirrorConfig.sync_status == RepoMirrorStatus.SYNCING)
+        & (RepoMirrorConfig.sync_expiration_date <= now)
+        & (RepoMirrorConfig.is_enabled == True)
+    )
 
 
 def get_eligible_mirrors():
@@ -55,19 +68,11 @@ def get_eligible_mirrors():
         & (RepoMirrorConfig.is_enabled == True)
     )
 
-    expired_candidates_filter = (
-        (RepoMirrorConfig.sync_start_date <= now)
-        & (RepoMirrorConfig.sync_retries_remaining > 0)
-        & (RepoMirrorConfig.sync_status == RepoMirrorStatus.SYNCING)
-        & (RepoMirrorConfig.sync_expiration_date <= now)
-        & (RepoMirrorConfig.is_enabled == True)
-    )
-
     return (
         RepoMirrorConfig.select()
         .join(Repository)
         .where(Repository.state == RepositoryState.MIRROR)
-        .where(immediate_candidates_filter | ready_candidates_filter | expired_candidates_filter)
+        .where(immediate_candidates_filter | ready_candidates_filter | _expired_sync_filter(now))
         .order_by(RepoMirrorConfig.sync_start_date.asc())
     )
 
@@ -87,40 +92,44 @@ def get_min_id_for_repo_mirror_config():
 
 
 def claim_mirror(mirror):
-    """
-    Claim a mirror by updating its status and setting a new expiration time.
-    Will only "lock" the mirror if its status is not already syncing, or the expiration time has passed.
-    If the mirror is not SYNCING, while still having a valid expiration, expire_mirror will be called on the it.
-    If unable to create the "lock", `None` will be returned.
-    """
-
+    """Claim a queued mirror or replace an expired claim in one conditional update."""
     with db_transaction():
-        # Attempt to update the RepoMirrorConfig to mark it as "claimed"
         now = datetime.utcnow()
-        expiration_date = now + timedelta(seconds=MAX_SYNC_DURATION)
-
-        if mirror.sync_status == RepoMirrorStatus.SYNCING:
-            return None
-
-        if mirror.sync_expiration_date and now > mirror.sync_expiration_date:
-            expire_mirror(mirror)
-            return None
-
-        if mirror.sync_status == RepoMirrorStatus.CANCEL:
-            return None
-
+        transaction_id = uuid_generator()
+        unclaimed = (
+            RepoMirrorConfig.sync_status != RepoMirrorStatus.SYNCING
+        ) & RepoMirrorConfig.sync_expiration_date.is_null()
+        # A competing claim, cancellation or release rotates the transaction ID.
         query = RepoMirrorConfig.update(
             sync_status=RepoMirrorStatus.SYNCING,
-            sync_expiration_date=expiration_date,
-            sync_transaction_id=uuid_generator(),
+            sync_expiration_date=now + timedelta(seconds=MAX_SYNC_DURATION),
+            sync_transaction_id=transaction_id,
         ).where(
             RepoMirrorConfig.id == mirror.id,
             RepoMirrorConfig.sync_transaction_id == mirror.sync_transaction_id,
+            RepoMirrorConfig.sync_status != RepoMirrorStatus.CANCEL,
+            unclaimed | _expired_sync_filter(now),
+        )
+        if not query.execute():
+            return None
+
+        return RepoMirrorConfig.get_or_none(
+            RepoMirrorConfig.id == mirror.id,
+            RepoMirrorConfig.sync_transaction_id == transaction_id,
         )
 
-        updated = query.execute()
 
-    return RepoMirrorConfig.get_by_id(mirror.id) if updated else None
+@contextmanager
+def locked_mirror_claim(mirror):
+    """Yield whether this worker still owns the claim, locking it for one tag mutation."""
+    with db_transaction():
+        claim = RepoMirrorConfig.select(RepoMirrorConfig.id).where(
+            RepoMirrorConfig.id == mirror.id,
+            RepoMirrorConfig.sync_transaction_id == mirror.sync_transaction_id,
+            RepoMirrorConfig.sync_status == RepoMirrorStatus.SYNCING,
+        )
+        # A takeover updates this row and must wait until the tag write commits.
+        yield db_for_update(claim).first() is not None
 
 
 def release_mirror(mirror, sync_status):
@@ -173,31 +182,6 @@ def release_mirror(mirror, sync_status):
 
     # Unable to release Mirror. Has it been claimed by another process?
     return None
-
-
-def expire_mirror(mirror):
-    """
-    Set the mirror to synchronize ASAP and reset its failure count.
-    """
-
-    # Set the next-sync date to now
-    # TODO: Verify the `where` conditions would not expire a currently syncing mirror.
-    query = RepoMirrorConfig.update(
-        sync_transaction_id=uuid_generator(),
-        sync_expiration_date=datetime.utcnow(),
-        sync_retries_remaining=MAX_SYNC_RETRIES,
-    ).where(
-        RepoMirrorConfig.sync_transaction_id == mirror.sync_transaction_id,
-        RepoMirrorConfig.id == mirror.id,
-        RepoMirrorConfig.state != RepoMirrorStatus.SYNCING,
-    )
-
-    # Fetch and return the latest updates
-    if query.execute():
-        return RepoMirrorConfig.get_by_id(mirror.id)
-
-    # Unable to update expiration date. Perhaps another process has claimed it?
-    return None  # TODO: Raise some Exception?
 
 
 def create_mirroring_rule(repository, rule_value, rule_type=RepoMirrorRuleType.TAG_GLOB_CSV):
@@ -334,10 +318,22 @@ def update_sync_status_to_sync_now(mirror):
 
 
 def check_repo_mirror_sync_status(mirror):
-    """
-    Returns the current sync status for a given mirror configuration.
-    """
-    return RepoMirrorConfig.get(RepoMirrorConfig.id == mirror.id).sync_status
+    """Return this claim's status, or None if the claim was replaced or removed."""
+    current = (
+        RepoMirrorConfig.select(RepoMirrorConfig.sync_status, RepoMirrorConfig.sync_transaction_id)
+        .where(RepoMirrorConfig.id == mirror.id)
+        .first()
+    )
+    if current is None:
+        return None
+
+    # Cancellation rotates the transaction ID too. A subsequent Sync Now can
+    # replace the claim before the old worker's local expiration time.
+    if current.sync_status == RepoMirrorStatus.CANCEL:
+        return RepoMirrorStatus.CANCEL
+    if current.sync_transaction_id != mirror.sync_transaction_id:
+        return None
+    return current.sync_status
 
 
 def update_sync_status_to_cancel(mirror):
