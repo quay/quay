@@ -114,13 +114,6 @@ class BayesianSpamClassifier:
                 "classification_window_stride must not exceed classification_window_tokens"
             )
 
-        if self._spam_total is None:
-            self._spam_total = sum(self._spam_counts.values())
-        if self._ham_total is None:
-            self._ham_total = sum(self._ham_counts.values())
-        if self._vocabulary_size is None:
-            self._vocabulary_size = len(set(self._spam_counts) | set(self._ham_counts)) or 1
-
         if self._spam_prior <= 0 or self._ham_prior <= 0:
             raise SpamIngressUnavailable("Classifier priors must be greater than zero")
         if self._smoothing <= 0:
@@ -582,7 +575,7 @@ def _invalidate_cached_artifact(config, path):
     The retry timestamp is preserved so a corrupt cache cannot defeat the
     failure backoff while S3 is unavailable.
     """
-    if not config.get("SPAM_DETECTION_CLASSIFIER_S3_URI"):
+    if not config.get("SPAM_DETECTION_CLASSIFIER_S3_URI") or path != CACHE_PATH:
         return
     metadata = _read_cache_metadata(path) or {}
     metadata["etag"] = None
