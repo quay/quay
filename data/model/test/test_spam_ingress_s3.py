@@ -50,14 +50,17 @@ class FakeS3:
         etag='"etag-1"',
         head_error=None,
         head_length=None,
+        if_match_error=None,
     ):
         self.artifact_bytes = artifact_bytes
         self.checksum_bytes = checksum_bytes
         self.etag = etag
         self.head_error = head_error
         self.head_length = head_length
+        self.if_match_error = if_match_error
         self.head_calls = 0
         self.get_calls = 0
+        self.if_match_values = []
 
     def head_object(self, Bucket, Key):
         self.head_calls += 1
@@ -68,8 +71,13 @@ class FakeS3:
             length = len(self.artifact_bytes or b"")
         return {"ETag": self.etag, "ContentLength": length}
 
-    def get_object(self, Bucket, Key):
+    def get_object(self, Bucket, Key, **kwargs):
         self.get_calls += 1
+        if_match = kwargs.get("IfMatch")
+        if if_match is not None:
+            self.if_match_values.append(if_match)
+            if self.if_match_error:
+                raise self.if_match_error
         if Key.endswith(".sha256"):
             return {"Body": io.BytesIO(self.checksum_bytes)}
         return {"Body": io.BytesIO(self.artifact_bytes)}
@@ -108,8 +116,81 @@ def test_s3_refresh_downloads_artifact_and_checksum(monkeypatch):
     assert not decision.allowed
     assert decision.classifier_version == "test-v1"
     assert fake.get_calls == 2
+    assert fake.if_match_values == ['"etag-1"']
     with open(spam_ingress.CACHE_PATH, "rb") as cache_file:
         assert cache_file.read() == artifact_bytes
+
+
+def test_s3_precondition_failure_keeps_cached_artifact(monkeypatch):
+    cached_bytes = _artifact()
+    with open(spam_ingress.CACHE_PATH, "wb") as cache_file:
+        cache_file.write(cached_bytes)
+    with open(f"{spam_ingress.CACHE_PATH}.meta", "w", encoding="utf-8") as metadata_file:
+        json.dump({"etag": "etag-old", "checked_at": 0, "version": "test-v1"}, metadata_file)
+
+    replacement_bytes = _artifact(version="test-v2")
+    fake = FakeS3(
+        replacement_bytes,
+        _checksum(replacement_bytes),
+        etag='"etag-new"',
+        if_match_error=RuntimeError("PreconditionFailed"),
+    )
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+
+    decision = spam_ingress.evaluate_description(SPAM_CONTEXT, _s3_config())
+
+    assert not decision.allowed
+    assert decision.classifier_version == "test-v1"
+    assert fake.if_match_values == ['"etag-new"']
+    with open(spam_ingress.CACHE_PATH, "rb") as cache_file:
+        assert cache_file.read() == cached_bytes
+
+
+def test_s3_corrupt_cache_uses_in_image_fallback(monkeypatch, tmp_path):
+    with open(spam_ingress.CACHE_PATH, "wb") as cache_file:
+        cache_file.write(b"{not json")
+
+    fallback_path = tmp_path / "image-classifier.json"
+    fallback_path.write_bytes(_artifact())
+
+    fake = FakeS3(head_error=RuntimeError("boom"))
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+
+    config = _s3_config()
+    config["SPAM_DETECTION_CLASSIFIER_PATH"] = str(fallback_path)
+
+    decision = spam_ingress.evaluate_description(SPAM_CONTEXT, config)
+
+    assert not decision.allowed
+    assert decision.classifier_version == "test-v1"
+
+
+def test_s3_schema_invalid_cache_is_invalidated(monkeypatch):
+    invalid_artifact = json.loads(_artifact())
+    del invalid_artifact["training_corpus_version"]
+    invalid_bytes = json.dumps(invalid_artifact).encode("utf-8")
+    with open(spam_ingress.CACHE_PATH, "wb") as cache_file:
+        cache_file.write(invalid_bytes)
+    with open(f"{spam_ingress.CACHE_PATH}.meta", "w", encoding="utf-8") as metadata_file:
+        json.dump(
+            {
+                "etag": "etag-1",
+                "checked_at": time.time(),
+                "last_result": "success",
+                "sha256": hashlib.sha256(invalid_bytes).hexdigest(),
+                "version": "test-v1",
+            },
+            metadata_file,
+        )
+
+    with pytest.raises(spam_ingress.SpamIngressUnavailable):
+        spam_ingress.evaluate_description(SPAM_CONTEXT, _s3_config())
+
+    with open(f"{spam_ingress.CACHE_PATH}.meta", encoding="utf-8") as metadata_file:
+        metadata = json.load(metadata_file)
+    assert metadata["last_result"] == "failure"
+    assert metadata["etag"] is None
+    assert metadata["sha256"] is None
 
 
 def test_s3_refresh_skips_download_when_etag_is_unchanged(monkeypatch, tmp_path):

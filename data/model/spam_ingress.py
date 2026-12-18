@@ -237,10 +237,54 @@ def evaluate_description(context, config):
 
 
 def _get_classifier(config):
-    path = _classifier_path(config)
-    if not path:
+    paths = _classifier_paths(config)
+    if not paths:
         raise SpamIngressUnavailable("SPAM_DETECTION_CLASSIFIER_PATH is not configured")
 
+    last_error = None
+    for path in paths:
+        try:
+            return _load_classifier(config, path)
+        except SpamIngressUnavailable as exc:
+            last_error = exc
+    raise last_error or SpamIngressUnavailable("Unable to read spam classifier artifact")
+
+
+def _classifier_paths(config):
+    """
+    Return the local paths to try, in order.
+
+    When SPAM_DETECTION_CLASSIFIER_S3_URI is configured, the promoted artifact is
+    refreshed into CACHE_PATH at most once per REFRESH_SECONDS. Refresh failures
+    never discard a previously cached artifact. The in-image path is tried after
+    the cache so a corrupt or unreadable cache does not disable classification
+    while a valid in-image artifact exists.
+    """
+    fallback_path = config.get("SPAM_DETECTION_CLASSIFIER_PATH")
+    s3_uri = config.get("SPAM_DETECTION_CLASSIFIER_S3_URI")
+    if not s3_uri:
+        return [fallback_path] if fallback_path else []
+
+    cache_path = CACHE_PATH
+    _refresh_classifier_cache(config, s3_uri, cache_path)
+
+    paths = []
+    if os.path.exists(cache_path):
+        paths.append(cache_path)
+    if fallback_path and fallback_path != cache_path and os.path.exists(fallback_path):
+        if not paths:
+            logger.warning(
+                "Using in-image spam classifier artifact %s because %s could not be refreshed",
+                fallback_path,
+                s3_uri,
+            )
+        paths.append(fallback_path)
+    if not paths:
+        paths.append(cache_path)
+    return paths
+
+
+def _load_classifier(config, path):
     try:
         stat = os.stat(path)
     except OSError as exc:
@@ -257,6 +301,9 @@ def _get_classifier(config):
         if not isinstance(artifact, dict):
             raise ValueError("artifact must be a JSON object")
         classifier = BayesianSpamClassifier(artifact)
+    except SpamIngressUnavailable:
+        _invalidate_cached_artifact(config, path)
+        raise
     except (TypeError, ValueError, re.error) as exc:
         _invalidate_cached_artifact(config, path)
         raise SpamIngressUnavailable("Invalid spam classifier artifact") from exc
@@ -268,36 +315,6 @@ def _get_classifier(config):
     _CLASSIFIER_CACHE.clear()
     _CLASSIFIER_CACHE[cache_key] = classifier
     return classifier
-
-
-def _classifier_path(config):
-    """
-    Return the local path to load the classifier from.
-
-    When SPAM_DETECTION_CLASSIFIER_S3_URI is configured, the promoted artifact is
-    refreshed into CACHE_PATH at most once per REFRESH_SECONDS. Refresh failures
-    never discard a previously cached artifact; the in-image path is used as a
-    fallback when no cache has ever been written.
-    """
-    s3_uri = config.get("SPAM_DETECTION_CLASSIFIER_S3_URI")
-    if not s3_uri:
-        return config.get("SPAM_DETECTION_CLASSIFIER_PATH")
-
-    cache_path = CACHE_PATH
-    _refresh_classifier_cache(config, s3_uri, cache_path)
-    if os.path.exists(cache_path):
-        return cache_path
-
-    fallback_path = config.get("SPAM_DETECTION_CLASSIFIER_PATH")
-    if fallback_path and fallback_path != cache_path and os.path.exists(fallback_path):
-        logger.warning(
-            "Using in-image spam classifier artifact %s because %s could not be refreshed",
-            fallback_path,
-            s3_uri,
-        )
-        return fallback_path
-
-    return cache_path
 
 
 def _refresh_classifier_cache(config, s3_uri, cache_path):
@@ -360,7 +377,8 @@ def _download_classifier(config, s3_uri, cache_path):
     except Exception as exc:
         raise SpamIngressUnavailable(f"Unable to stat classifier artifact: {exc}") from exc
 
-    etag = _normalize_etag(head.get("ETag"))
+    raw_etag = head.get("ETag")
+    etag = _normalize_etag(raw_etag)
     metadata = _read_cache_metadata(cache_path)
     if (
         etag
@@ -384,7 +402,7 @@ def _download_classifier(config, s3_uri, cache_path):
         raise SpamIngressUnavailable("Classifier artifact exceeds the maximum allowed size")
 
     try:
-        artifact_bytes = _s3_object_bytes(client, bucket, key, max_bytes)
+        artifact_bytes = _s3_object_bytes(client, bucket, key, max_bytes, if_match=raw_etag)
         checksum_bytes = _s3_object_bytes(client, bucket, f"{key}.sha256", CHECKSUM_MAX_BYTES)
     except Exception as exc:
         raise SpamIngressUnavailable(f"Unable to download classifier artifact: {exc}") from exc
@@ -461,8 +479,11 @@ def _s3_client(config):
     return boto3.client("s3", **kwargs)
 
 
-def _s3_object_bytes(client, bucket, key, max_bytes):
-    body = client.get_object(Bucket=bucket, Key=key)["Body"]
+def _s3_object_bytes(client, bucket, key, max_bytes, if_match=None):
+    kwargs = {"Bucket": bucket, "Key": key}
+    if if_match:
+        kwargs["IfMatch"] = if_match
+    body = client.get_object(**kwargs)["Body"]
     try:
         content = body.read(max_bytes + 1)
     finally:

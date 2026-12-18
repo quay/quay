@@ -2013,7 +2013,7 @@ CONFIG_SCHEMA = {
         },
         "SPAM_DETECTION_CLASSIFIER_SHA256": {
             "type": ["string", "null"],
-            "description": "Optional SHA-256 checksum pin for the spam classifier artifact. When SPAM_DETECTION_CLASSIFIER_S3_URI is also set, the pin is applied to downloaded artifacts before they replace the cache: a promoted artifact whose checksum differs from the pin is rejected and the previous cache is retained, so changing the model also requires updating or removing this pin.",
+            "description": "Optional SHA-256 checksum pin for the spam classifier artifact. When SPAM_DETECTION_CLASSIFIER_S3_URI is also set, the pin is applied to downloaded artifacts before they replace the cache: a promoted artifact whose checksum differs from the pin is rejected and the previous cache is retained, so changing the model also requires updating or removing this pin. To rotate safely, remove the pin first, promote the new artifact, wait for the refresh interval, then set the new pin.",
             "x-example": "a3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         },
         "SPAM_DETECTION_CLASSIFIER_S3_URI": {
