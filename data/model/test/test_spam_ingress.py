@@ -252,6 +252,9 @@ def test_non_integral_artifact_counts_raise_unavailable(value):
         # while the denominators stay finite.
         {"token_spam_counts": {"casino": 1.7e308}, "smoothing": 8.9e307},
         {"token_ham_counts": {"project": 1.7e308}, "smoothing": 8.9e307},
+        # A token count above its class total is logically inconsistent.
+        {"token_spam_counts": {"casino": 101}},
+        {"token_ham_counts": {"project": 101}},
     ],
 )
 def test_non_finite_or_out_of_range_numeric_config_raises_unavailable(overrides):

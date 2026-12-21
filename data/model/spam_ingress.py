@@ -236,20 +236,27 @@ def _validate_artifact_schema(artifact):
     for visibility, threshold in artifact["ingress_thresholds"].items():
         _validate_threshold(threshold, f"ingress_thresholds.{visibility}")
 
-    for field in ("token_spam_counts", "token_ham_counts"):
-        for count in artifact[field].values():
+    for field, total_field in (
+        ("token_spam_counts", "spam_token_total"),
+        ("token_ham_counts", "ham_token_total"),
+    ):
+        total = artifact[total_field]
+        for token, count in artifact[field].items():
             # count + smoothing is computed per token during classification;
             # reject counts whose numerator overflows to infinity, which
-            # would produce inf logits and NaN scores.
+            # would produce inf logits and NaN scores. A count above the
+            # class total is logically inconsistent and biases the score.
             if (
                 isinstance(count, bool)
                 or not isinstance(count, (int, float))
                 or not _is_finite(count)
                 or count < 0
                 or not _is_finite(count + float(artifact["smoothing"]))
+                or count > total
             ):
                 raise SpamIngressUnavailable(
-                    f"Spam classifier artifact field has invalid token counts: {field}"
+                    f"Spam classifier artifact has invalid token counts in {field}"
+                    f" (token {token!r} exceeds {total_field})"
                 )
 
 
