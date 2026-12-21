@@ -247,6 +247,11 @@ def test_non_integral_artifact_counts_raise_unavailable(value):
         # Finite-but-oversized values that overflow the normalization
         # denominators to infinity.
         {"smoothing": 1e308},
+        # A finite huge count plus a finite huge smoothing overflows the
+        # per-token numerator to infinity (which would produce NaN scores),
+        # while the denominators stay finite.
+        {"token_spam_counts": {"casino": 1.7e308}, "smoothing": 8.9e307},
+        {"token_ham_counts": {"project": 1.7e308}, "smoothing": 8.9e307},
     ],
 )
 def test_non_finite_or_out_of_range_numeric_config_raises_unavailable(overrides):

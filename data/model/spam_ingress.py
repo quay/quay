@@ -238,11 +238,15 @@ def _validate_artifact_schema(artifact):
 
     for field in ("token_spam_counts", "token_ham_counts"):
         for count in artifact[field].values():
+            # count + smoothing is computed per token during classification;
+            # reject counts whose numerator overflows to infinity, which
+            # would produce inf logits and NaN scores.
             if (
                 isinstance(count, bool)
                 or not isinstance(count, (int, float))
                 or not _is_finite(count)
                 or count < 0
+                or not _is_finite(count + float(artifact["smoothing"]))
             ):
                 raise SpamIngressUnavailable(
                     f"Spam classifier artifact field has invalid token counts: {field}"
