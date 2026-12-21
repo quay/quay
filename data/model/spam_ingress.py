@@ -119,6 +119,22 @@ class BayesianSpamClassifier:
         if self._smoothing <= 0:
             raise SpamIngressUnavailable("Classifier smoothing must be greater than zero")
 
+        # A finite-but-oversized smoothing or token total can overflow the
+        # normalization denominators to infinity, which would surface as a
+        # math domain error during classification instead of an invalid
+        # artifact.
+        spam_denominator = self._spam_total + self._smoothing * self._vocabulary_size
+        ham_denominator = self._ham_total + self._smoothing * self._vocabulary_size
+        if (
+            not _is_finite(spam_denominator)
+            or not _is_finite(ham_denominator)
+            or spam_denominator <= 0
+            or ham_denominator <= 0
+        ):
+            raise SpamIngressUnavailable(
+                "Classifier normalization denominators must be finite and positive"
+            )
+
     def classify(self, context):
         tokens = self._tokens(context)
         spam_score = max(
@@ -146,12 +162,17 @@ class BayesianSpamClassifier:
         log_ham = math.log(self._ham_prior)
         spam_denominator = self._spam_total + self._smoothing * self._vocabulary_size
         ham_denominator = self._ham_total + self._smoothing * self._vocabulary_size
+        # Log the numerator and denominator separately: dividing first can
+        # underflow the ratio to zero (or overflow it) for extreme but valid
+        # configurations, which raises a math domain error below.
+        log_spam_denominator = math.log(spam_denominator)
+        log_ham_denominator = math.log(ham_denominator)
 
         for token in tokens:
             spam_count = self._spam_counts.get(token, 0)
             ham_count = self._ham_counts.get(token, 0)
-            log_spam += math.log((spam_count + self._smoothing) / spam_denominator)
-            log_ham += math.log((ham_count + self._smoothing) / ham_denominator)
+            log_spam += math.log(spam_count + self._smoothing) - log_spam_denominator
+            log_ham += math.log(ham_count + self._smoothing) - log_ham_denominator
 
         if log_spam >= log_ham:
             return 1 / (1 + math.exp(log_ham - log_spam))
@@ -186,8 +207,10 @@ def _validate_artifact_schema(artifact):
 
     for field in ARTIFACT_INTEGER_FIELDS:
         value = artifact[field]
-        if isinstance(value, bool) or (
-            isinstance(value, float) and (not math.isfinite(value) or not value.is_integer())
+        if (
+            isinstance(value, bool)
+            or not _is_finite(value)
+            or (isinstance(value, float) and not value.is_integer())
         ):
             raise SpamIngressUnavailable(
                 f"Spam classifier artifact field must be an integer: {field}"
@@ -279,9 +302,12 @@ def _get_classifier(config):
     last_error = None
     for path in paths:
         try:
-            return _load_classifier(config, path)
+            classifier = _load_classifier(config, path)
         except SpamIngressUnavailable as exc:
             last_error = exc
+            continue
+        _publish_loaded_version(classifier.version)
+        return classifier
     raise last_error or SpamIngressUnavailable("Unable to read spam classifier artifact")
 
 
@@ -644,8 +670,9 @@ def _invalidate_cached_artifact(config, path):
 
 
 def _publish_artifact_metrics(metadata):
-    global _LAST_PUBLISHED_VERSION
-
+    """Publish the S3 verification timestamp; the version gauge tracks the
+    classifier that actually loads (see _publish_loaded_version), not the
+    artifact the metadata describes."""
     if not metadata:
         return
     verified_at = metadata.get("verified_at")
@@ -653,7 +680,13 @@ def _publish_artifact_metrics(metadata):
         verified_at = metadata.get("checked_at")
     if isinstance(verified_at, (int, float)):
         spam_classifier_last_verified.set(float(verified_at))
-    version = metadata.get("version")
+
+
+def _publish_loaded_version(version):
+    """Publish the version of the classifier serving traffic after it loads
+    successfully, including in-memory cache hits."""
+    global _LAST_PUBLISHED_VERSION
+
     if not version:
         return
     version = str(version)

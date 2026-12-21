@@ -241,6 +241,12 @@ def test_non_integral_artifact_counts_raise_unavailable(value):
         {"ingress_threshold": 10**400},
         {"ingress_thresholds": {"public": 10**400}},
         {"token_spam_counts": {"casino": 10**400}},
+        {"spam_token_total": 10**400},
+        {"ham_token_total": 10**400},
+        {"vocabulary_size": 10**400},
+        # Finite-but-oversized values that overflow the normalization
+        # denominators to infinity.
+        {"smoothing": 1e308},
     ],
 )
 def test_non_finite_or_out_of_range_numeric_config_raises_unavailable(overrides):

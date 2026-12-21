@@ -193,6 +193,44 @@ def test_s3_schema_invalid_cache_is_invalidated(monkeypatch):
     assert metadata["sha256"] is None
 
 
+def test_version_metric_reflects_loaded_classifier_not_cache_metadata(monkeypatch, tmp_path):
+    # Corrupt cache whose metadata claims a different version than the
+    # in-image fallback that actually serves the request.
+    with open(spam_ingress.CACHE_PATH, "wb") as cache_file:
+        cache_file.write(b"{not json")
+    now = time.time()
+    with open(f"{spam_ingress.CACHE_PATH}.meta", "w", encoding="utf-8") as metadata_file:
+        json.dump(
+            {
+                "etag": "etag-1",
+                "checked_at": now,
+                "verified_at": now,
+                "last_result": "success",
+                "version": "cache-version",
+            },
+            metadata_file,
+        )
+
+    fallback_path = tmp_path / "image-classifier.json"
+    fallback_path.write_bytes(_artifact())
+
+    fake = FakeS3(head_error=RuntimeError("boom"))
+    monkeypatch.setattr(spam_ingress, "_s3_client", lambda config: fake)
+
+    config = _s3_config()
+    config["SPAM_DETECTION_CLASSIFIER_PATH"] = str(fallback_path)
+
+    decision = spam_ingress.evaluate_description(SPAM_CONTEXT, config)
+
+    from prometheus_client import REGISTRY
+
+    assert decision.classifier_version == "test-v1"
+    assert (
+        REGISTRY.get_sample_value("quay_spam_classifier_version_info", {"version": "test-v1"})
+        == 1.0
+    )
+
+
 def test_s3_refresh_skips_download_when_etag_is_unchanged(monkeypatch, tmp_path):
     artifact_bytes = _artifact()
     with open(spam_ingress.CACHE_PATH, "wb") as cache_file:
