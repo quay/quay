@@ -235,6 +235,12 @@ def test_non_integral_artifact_counts_raise_unavailable(value):
         {"ingress_thresholds": {"public": float("inf")}},
         {"ingress_thresholds": {"public": True}},
         {"ingress_thresholds": {"public": 1.5}},
+        # Ints beyond the float range overflow math.isfinite; they must be
+        # rejected as invalid rather than raising OverflowError.
+        {"spam_prior": 10**400},
+        {"ingress_threshold": 10**400},
+        {"ingress_thresholds": {"public": 10**400}},
+        {"token_spam_counts": {"casino": 10**400}},
     ],
 )
 def test_non_finite_or_out_of_range_numeric_config_raises_unavailable(overrides):

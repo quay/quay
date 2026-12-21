@@ -203,7 +203,7 @@ def _validate_artifact_schema(artifact):
     # smoothing, or threshold can silently block or allow every description.
     for field in ("spam_prior", "ham_prior", "smoothing"):
         value = artifact[field]
-        if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+        if isinstance(value, bool) or not _is_finite(value) or value <= 0:
             raise SpamIngressUnavailable(
                 f"Spam classifier artifact field must be a finite number "
                 f"greater than zero: {field}"
@@ -218,7 +218,7 @@ def _validate_artifact_schema(artifact):
             if (
                 isinstance(count, bool)
                 or not isinstance(count, (int, float))
-                or not math.isfinite(count)
+                or not _is_finite(count)
                 or count < 0
             ):
                 raise SpamIngressUnavailable(
@@ -226,11 +226,19 @@ def _validate_artifact_schema(artifact):
                 )
 
 
+def _is_finite(value):
+    """Overflow-safe finiteness check; ints beyond the float range are not finite."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _validate_threshold(value, name):
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
-        or not math.isfinite(value)
+        or not _is_finite(value)
         or not 0 <= float(value) <= 1
     ):
         raise SpamIngressUnavailable(
