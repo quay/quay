@@ -220,6 +220,28 @@ def test_non_integral_artifact_counts_raise_unavailable(value):
         spam_ingress.BayesianSpamClassifier(_artifact(spam_token_total=value))
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"spam_prior": float("nan")},
+        {"spam_prior": float("inf")},
+        {"ham_prior": float("nan")},
+        {"ham_prior": -1},
+        {"smoothing": True},
+        {"smoothing": float("nan")},
+        {"ingress_threshold": float("nan")},
+        {"ingress_threshold": float("inf")},
+        {"ingress_threshold": 1.5},
+        {"ingress_thresholds": {"public": float("inf")}},
+        {"ingress_thresholds": {"public": True}},
+        {"ingress_thresholds": {"public": 1.5}},
+    ],
+)
+def test_non_finite_or_out_of_range_numeric_config_raises_unavailable(overrides):
+    with pytest.raises(spam_ingress.SpamIngressUnavailable):
+        spam_ingress.BayesianSpamClassifier(_artifact(**overrides))
+
+
 def test_high_scoring_description_without_hyperlink_is_allowed():
     context = spam_ingress.SpamIngressContext(
         namespace="devtable",

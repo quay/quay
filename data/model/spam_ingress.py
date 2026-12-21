@@ -198,6 +198,21 @@ def _validate_artifact_schema(artifact):
     if artifact["vocabulary_size"] <= 0:
         raise SpamIngressUnavailable("Classifier vocabulary size must be greater than zero")
 
+    # json.loads accepts NaN and Infinity, and booleans pass the (int, float)
+    # type checks above, so reject them explicitly: a non-finite prior,
+    # smoothing, or threshold can silently block or allow every description.
+    for field in ("spam_prior", "ham_prior", "smoothing"):
+        value = artifact[field]
+        if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+            raise SpamIngressUnavailable(
+                f"Spam classifier artifact field must be a finite number "
+                f"greater than zero: {field}"
+            )
+
+    _validate_threshold(artifact["ingress_threshold"], "ingress_threshold")
+    for visibility, threshold in artifact["ingress_thresholds"].items():
+        _validate_threshold(threshold, f"ingress_thresholds.{visibility}")
+
     for field in ("token_spam_counts", "token_ham_counts"):
         for count in artifact[field].values():
             if (
@@ -209,6 +224,18 @@ def _validate_artifact_schema(artifact):
                 raise SpamIngressUnavailable(
                     f"Spam classifier artifact field has invalid token counts: {field}"
                 )
+
+
+def _validate_threshold(value, name):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or not 0 <= float(value) <= 1
+    ):
+        raise SpamIngressUnavailable(
+            f"Spam classifier artifact {name} must be a number between 0 and 1"
+        )
 
 
 def _feature_config_int(feature_config, field, default):
