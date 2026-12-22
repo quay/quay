@@ -34,7 +34,12 @@ from app import (
 from auth import scopes
 from auth.auth_context import get_authenticated_user
 from auth.basic import has_basic_auth
-from auth.decorators import process_auth_or_cookie, process_oauth, require_session_login
+from auth.decorators import (
+    process_account_auth_or_cookie,
+    process_auth_or_cookie,
+    process_oauth,
+    require_session_login,
+)
 from auth.permissions import (
     AdministerOrganizationPermission,
     AdministerRepositoryPermission,
@@ -633,7 +638,7 @@ class FlaskAuthorizationProvider(model.oauth.DatabaseAuthorizationProvider):
 
 
 @web.route("/oauth/authorizeapp", methods=["POST"])
-@process_auth_or_cookie
+@process_account_auth_or_cookie
 def authorize_application():
     # Check for an authenticated user.
     if not get_authenticated_user():
@@ -713,7 +718,7 @@ def deny_application():
 @param_required("client_id")
 @param_required("redirect_uri")
 @param_required("scope")
-@process_auth_or_cookie
+@process_account_auth_or_cookie
 def request_authorization_code():
     provider = FlaskAuthorizationProvider()
     response_type = request.args.get("response_type", "code")
