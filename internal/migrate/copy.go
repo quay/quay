@@ -6,11 +6,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 
+	"github.com/quay/quay/internal/config"
 	"github.com/quay/quay/internal/dal/dbcore"
+	"gopkg.in/yaml.v3"
 )
+
+const runtimeConfigFile = "config.yaml"
 
 func (m *Migrator) copyData(ctx context.Context) error {
 	if err := os.MkdirAll(m.DataDir, 0o750); err != nil {
@@ -32,45 +37,227 @@ func (m *Migrator) copyData(ctx context.Context) error {
 	// source modes is enough. If the image moves to a non-root USER, add an
 	// ownership or ACL normalization step for the target data directory here.
 
-	// Copy database (rename quay_sqlite.db → quay.db).
-	if err := checkpointSQLite(ctx, m.Source.DBPath); err != nil {
-		return fmt.Errorf("checkpoint source database: %w", err)
-	}
 	targetDB := filepath.Join(m.DataDir, "quay.db")
-	if resuming {
-		slog.Info("migration marker already existed, recopying database", "dst", targetDB)
+	if m.Source.DatabaseKind == databasePostgres {
+		targetDB = m.postgresPartialDBPath()
+		if _, err := os.Stat(targetDB); err != nil {
+			return fmt.Errorf("stat converted database: %w", err)
+		}
+	} else {
+		if err := m.copyDatabase(ctx, targetDB, resuming); err != nil {
+			return err
+		}
 	}
-	if err := copyFileIdempotent(ctx, m.Source.DBPath, targetDB, resuming); err != nil {
-		return fmt.Errorf("copy database: %w", err)
+
+	sourceConfig, err := m.loadSourceConfigAndImportRegistryKey(ctx, targetDB, resuming)
+	if err != nil {
+		return err
 	}
-	slog.Info("copied database", "src", m.Source.DBPath, "dst", targetDB)
 
 	// Copy TLS certs (flatten from quay-config/ to data-dir root).
-	if m.Source.ConfigDir != "" {
-		for _, name := range []string{"ssl.cert", "ssl.key"} {
-			src := filepath.Join(m.Source.ConfigDir, name)
-			dst := filepath.Join(m.DataDir, name)
-			if _, err := os.Stat(src); err != nil {
-				slog.Warn("cert file not found, skipping", "path", src)
-				continue
-			}
-			if err := copyFileIdempotent(ctx, src, dst, false); err != nil {
-				return fmt.Errorf("copy %s: %w", name, err)
-			}
-			slog.Info("copied cert", "src", src, "dst", dst)
-		}
+	if err := m.copyTLSAndWriteConfig(ctx, sourceConfig.cfg); err != nil {
+		return err
 	}
 
 	// Copy blob storage recursively.
 	if m.Source.StoragePath != "" {
 		targetStorage := filepath.Join(m.DataDir, "storage")
-		count, totalBytes, err := copyDirRecursive(ctx, m.Source.StoragePath, targetStorage, m.Out)
+		count, totalBytes, err := copyDirRecursive(ctx, m.Source.StoragePath, targetStorage)
 		if err != nil {
 			return fmt.Errorf("copy storage: %w", err)
 		}
 		slog.Info("copied storage", "files", count, "bytes", totalBytes)
 	}
 
+	return nil
+}
+
+type loadedSourceConfig struct {
+	cfg *config.Config
+}
+
+func (m *Migrator) loadSourceConfigAndImportRegistryKey(ctx context.Context, targetDB string, resuming bool) (loadedSourceConfig, error) {
+	if m.Source.ConfigDir == "" {
+		return loadedSourceConfig{}, nil
+	}
+	sourcePath := filepath.Join(m.Source.ConfigDir, runtimeConfigFile)
+	if _, err := os.Stat(sourcePath); err != nil {
+		if os.IsNotExist(err) {
+			return loadedSourceConfig{}, nil
+		}
+		return loadedSourceConfig{}, fmt.Errorf("stat source config: %w", err)
+	}
+	sourceCfg, err := config.Load(sourcePath)
+	if err != nil {
+		return loadedSourceConfig{}, fmt.Errorf("load source config: %w", err)
+	}
+	if err := m.importRegistryJWTSigningKey(ctx, targetDB, sourceCfg, resuming); err != nil {
+		return loadedSourceConfig{}, err
+	}
+	return loadedSourceConfig{cfg: sourceCfg}, nil
+}
+
+func (m *Migrator) copyTLSAndWriteConfig(ctx context.Context, sourceCfg *config.Config) error {
+	if m.Source.ConfigDir == "" {
+		return nil
+	}
+	for _, name := range []string{"ssl.cert", "ssl.key"} {
+		src := filepath.Join(m.Source.ConfigDir, name)
+		dst := filepath.Join(m.DataDir, name)
+		if _, err := os.Stat(src); err != nil {
+			slog.Warn("cert file not found, skipping", "path", src)
+			continue
+		}
+		if err := copyFileIdempotent(ctx, src, dst, false); err != nil {
+			return fmt.Errorf("copy %s: %w", name, err)
+		}
+		slog.Info("copied cert", "src", src, "dst", dst)
+	}
+
+	if err := m.copyRootCA(ctx); err != nil {
+		return err
+	}
+
+	return m.writeRuntimeConfig(sourceCfg)
+}
+
+func (m *Migrator) copyRootCA(ctx context.Context) error {
+	if m.Source.RootCADir == "" {
+		slog.Warn("no root CA directory detected; if clients trust a custom CA, back up rootCA.pem manually before cleaning up the old installation")
+		return nil
+	}
+	src := filepath.Join(m.Source.RootCADir, "rootCA.pem")
+	dst := filepath.Join(m.DataDir, "rootCA.pem")
+	if err := copyFileIdempotent(ctx, src, dst, false); err != nil {
+		return fmt.Errorf("copy rootCA.pem: %w", err)
+	}
+	slog.Info("copied root CA", "src", src, "dst", dst)
+	return nil
+}
+
+func (m *Migrator) writeRuntimeConfig(sourceCfg *config.Config) error {
+	sourcePath := filepath.Join(m.Source.ConfigDir, runtimeConfigFile)
+	if _, err := os.Stat(sourcePath); err != nil {
+		if os.IsNotExist(err) {
+			slog.Warn("source config not found, skipping runtime config generation", "path", sourcePath)
+			return nil
+		}
+		return fmt.Errorf("stat source config: %w", err)
+	}
+
+	if sourceCfg == nil {
+		var err error
+		sourceCfg, err = config.Load(sourcePath)
+		if err != nil {
+			return fmt.Errorf("load source config: %w", err)
+		}
+	}
+	if v, ok := sourceCfg.Extra["CREATE_NAMESPACE_ON_PUSH"].(bool); ok && !v {
+		slog.Warn("ignoring CREATE_NAMESPACE_ON_PUSH: false; 3.0 creates a missing namespace when a user pushes to it")
+	}
+	if v, ok := sourceCfg.Extra["FEATURE_RESTRICTED_USERS"].(bool); ok && v {
+		slog.Warn("ignoring FEATURE_RESTRICTED_USERS: true; 3.0 has no restricted-user model")
+	}
+
+	configuredPort, err := runtimeServerHostnamePort(sourceCfg.ServerHostname)
+	if err != nil {
+		return err
+	}
+	publicHostname := net.JoinHostPort(m.Source.Hostname, configuredPort)
+	runtimeCfg := map[string]any{
+		"SERVER_HOSTNAME":      publicHostname,
+		"PREFERRED_URL_SCHEME": "https",
+		"DB_URI":               "sqlite:////data/quay.db",
+		"DISTRIBUTED_STORAGE_CONFIG": map[string]any{
+			"default": []any{
+				"LocalStorage",
+				map[string]any{"storage_path": "/data/storage"},
+			},
+		},
+		"DISTRIBUTED_STORAGE_PREFERENCE": []string{"default"},
+		"SECRET_KEY":                     sourceCfg.SecretKey,
+		"DATABASE_SECRET_KEY":            sourceCfg.DatabaseSecretKey,
+		"AUTHENTICATION_TYPE":            sourceCfg.AuthenticationType,
+		"ROBOTS_DISALLOW":                sourceCfg.RobotsDisallow,
+		"ROBOTS_WHITELIST":               sourceCfg.RobotsWhitelist,
+		"SUPER_USERS":                    sourceCfg.SuperUsers,
+		"FEATURE_SUPER_USERS":            sourceCfg.FeatureSuperUsers,
+		"FEATURE_SUPERUSERS_FULL_ACCESS": sourceCfg.FeatureSuperUsersFullAccess,
+		"FEATURE_USER_LAST_ACCESSED":     sourceCfg.FeatureUserLastAccessed,
+		"INSTANCE_SERVICE_KEY_SERVICE":   sourceCfg.InstanceServiceKeyService,
+		"REGISTRY_JWT_AUTH_MAX_FRESH_S":  sourceCfg.RegistryJWTAuthMaxFreshS,
+	}
+	if !sourceCfg.FeatureAnonymousAccess {
+		runtimeCfg["FEATURE_ANONYMOUS_ACCESS"] = false
+	}
+	data, err := yaml.Marshal(runtimeCfg)
+	if err != nil {
+		return fmt.Errorf("marshal runtime config: %w", err)
+	}
+
+	targetPath := filepath.Join(m.DataDir, runtimeConfigFile)
+	if err := os.WriteFile(targetPath, data, 0o600); err != nil {
+		return fmt.Errorf("write runtime config: %w", err)
+	}
+	slog.Info("wrote runtime config", "src", sourcePath, "dst", targetPath)
+	return nil
+}
+
+func (m *Migrator) checkpoint(ctx context.Context, dbPath string) error {
+	if m.Checkpoint != nil {
+		return m.Checkpoint(ctx, dbPath)
+	}
+	return checkpointSQLite(ctx, dbPath)
+}
+
+// copyDatabase copies the source SQLite DB to targetDB. It attempts to
+// checkpoint the source WAL first. On rootless podman volumes (where the
+// source is owned by the container's mapped UID), the checkpoint fails
+// because the host user lacks write access. In that case we fall back to
+// copying the DB plus any WAL/SHM sidecar files, then checkpoint the
+// target copy that we own.
+func (m *Migrator) copyDatabase(ctx context.Context, targetDB string, resuming bool) error {
+	if resuming {
+		slog.Info("migration marker already existed, recopying database", "dst", targetDB)
+	}
+
+	if err := m.checkpoint(ctx, m.Source.DBPath); err != nil {
+		slog.Warn("cannot checkpoint source database in place, copying with WAL", "err", err)
+		if err := copyFileIdempotent(ctx, m.Source.DBPath, targetDB, resuming); err != nil {
+			return fmt.Errorf("copy database: %w", err)
+		}
+		if err := copySidecars(ctx, m.Source.DBPath, targetDB, resuming); err != nil {
+			return err
+		}
+		if err := m.checkpoint(ctx, targetDB); err != nil {
+			return fmt.Errorf("checkpoint target database: %w", err)
+		}
+		for _, suffix := range []string{"-wal", "-shm"} {
+			_ = os.Remove(targetDB + suffix)
+		}
+	} else {
+		if err := copyFileIdempotent(ctx, m.Source.DBPath, targetDB, resuming); err != nil {
+			return fmt.Errorf("copy database: %w", err)
+		}
+	}
+	slog.Info("copied database", "src", m.Source.DBPath, "dst", targetDB)
+	return nil
+}
+
+func copySidecars(ctx context.Context, srcDB, dstDB string, force bool) error {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		src := srcDB + suffix
+		if _, err := os.Stat(src); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("stat database %s: %w", suffix, err)
+		}
+		dst := dstDB + suffix
+		if err := copyFileIdempotent(ctx, src, dst, force); err != nil {
+			return fmt.Errorf("copy database %s: %w", suffix, err)
+		}
+		slog.Info("copied database sidecar", "file", suffix)
+	}
 	return nil
 }
 
@@ -142,7 +329,7 @@ func copyFileIdempotent(ctx context.Context, src, dst string, force bool) (retEr
 }
 
 // copyDirRecursive copies the contents of srcDir into dstDir.
-func copyDirRecursive(ctx context.Context, srcDir, dstDir string, w io.Writer) (files int, totalBytes int64, _ error) {
+func copyDirRecursive(ctx context.Context, srcDir, dstDir string) (files int, totalBytes int64, _ error) {
 	err := filepath.Walk(srcDir, func(srcPath string, info os.FileInfo, err error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -169,7 +356,7 @@ func copyDirRecursive(ctx context.Context, srcDir, dstDir string, w io.Writer) (
 		totalBytes += info.Size()
 
 		if files%1000 == 0 {
-			fmt.Fprintf(w, "  copied %d files (%d MB)...\n", files, totalBytes/(1024*1024))
+			slog.Info("storage copy progress", "files", files, "bytes", totalBytes)
 		}
 
 		return nil
@@ -178,6 +365,9 @@ func copyDirRecursive(ctx context.Context, srcDir, dstDir string, w io.Writer) (
 	return files, totalBytes, err
 }
 
-func removeMarker(dataDir string) {
-	_ = os.Remove(filepath.Join(dataDir, markerFile))
+func removeMarker(dataDir string) error {
+	if err := os.Remove(filepath.Join(dataDir, markerFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }

@@ -31,10 +31,19 @@ func (ts *tagService) Get(ctx context.Context, tag string) (v1.Descriptor, error
 }
 
 func (ts *tagService) Tag(ctx context.Context, tag string, desc v1.Descriptor) (retErr error) { //nolint:gocritic // interface compliance
-	defer recordOp("tag", time.Now(), &retErr)
+	defer ts.repo.metrics.recordOp("tag", time.Now(), &retErr)
 
 	if err := ts.TagService.Tag(ctx, tag, desc); err != nil {
 		return err
+	}
+
+	// A tagged manifest PUT stores the tag with the manifest and distribution
+	// then calls Tag for it within the same request. Storing it again would
+	// expire the row just written and leave one dead tag row per push. A
+	// later request for the same tag and digest is a new push and is stored
+	// as usual, which keeps tag history the way Quay's retarget_tag records it.
+	if tagStoredByManifestPut(ctx, tag, desc.Digest) {
+		return nil
 	}
 
 	repoID, err := ts.repo.ensureRepo(ctx)
@@ -53,7 +62,7 @@ func (ts *tagService) Tag(ctx context.Context, tag string, desc v1.Descriptor) (
 }
 
 func (ts *tagService) Untag(ctx context.Context, tag string) (retErr error) {
-	defer recordOp("untag", time.Now(), &retErr)
+	defer ts.repo.metrics.recordOp("untag", time.Now(), &retErr)
 
 	if err := ts.TagService.Untag(ctx, tag); err != nil {
 		return err

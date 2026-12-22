@@ -1,5 +1,4 @@
-from test.fixtures import *
-
+from test.fixtures import *  # isort: skip
 import pytest
 from httmock import HTTMock, urlmatch
 from mock import Mock, patch
@@ -51,6 +50,7 @@ def test_basic_notification_endtoend(initialized_db):
         (SlackMethod, {"url": "http://example.com"}, "example.com"),
     ],
 )
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 def test_notifications(method, method_config, netloc, initialized_db):
     url_hit = [False]
 

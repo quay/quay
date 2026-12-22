@@ -8,38 +8,46 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/quay/quay/internal/config"
 	"github.com/quay/quay/internal/dal/dbcore"
 	"github.com/quay/quay/internal/installer"
+	"github.com/quay/quay/internal/system"
 )
 
 const markerFile = ".migration-in-progress"
 
-// validate checks source integrity and target readiness.
+// validate checks source compatibility, authentication policy, and target readiness.
+// All source database checks are read-only and finish before source shutdown.
 func (m *Migrator) validate(ctx context.Context) error {
-	if _, err := os.Stat(m.Source.DBPath); err != nil {
-		return fmt.Errorf("source database not found: %s", m.Source.DBPath)
+	if !m.SkipInstall {
+		if err := system.ValidateCgroupsForQuadlet(ctx, m.Runner); err != nil {
+			return fmt.Errorf("system compatibility: %w", err)
+		}
 	}
 
-	db, err := dbcore.OpenSQLite(m.Source.DBPath)
+	if err := m.validateSourceDatabase(ctx); err != nil {
+		return err
+	}
+	return m.validateCommonInputs()
+}
+
+func (m *Migrator) validateSourceDatabase(ctx context.Context) error {
+	db, err := dbcore.OpenSQLiteReadOnly(m.Source.DBPath)
 	if err != nil {
 		return fmt.Errorf("open source database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 
-	if err := dbcore.IntegrityCheck(ctx, db); err != nil {
-		return fmt.Errorf("source database is corrupted — run 'PRAGMA integrity_check' on %s to diagnose: %w",
-			m.Source.DBPath, err)
+	if err := m.validateSourceAuth(ctx, db); err != nil {
+		return fmt.Errorf("source authentication preflight: %w", err)
 	}
+	if err := dbcore.ValidateSourceCompatibility(ctx, db); err != nil {
+		return err
+	}
+	return m.validateRegistryJWTSource(ctx)
+}
 
-	ver, err := dbcore.SchemaVersion(ctx, db)
-	if err != nil {
-		return fmt.Errorf("read schema version: %w", err)
-	}
-	if ver == "" {
-		return fmt.Errorf("source database has no alembic version — not a Quay database")
-	}
-	slog.Info("source schema version", "version", ver)
-
+func (m *Migrator) validateCommonInputs() error {
 	if m.Source.ConfigDir != "" {
 		certPath := filepath.Join(m.Source.ConfigDir, "ssl.cert")
 		keyPath := filepath.Join(m.Source.ConfigDir, "ssl.key")
@@ -63,6 +71,30 @@ func (m *Migrator) validate(ctx context.Context) error {
 	}
 
 	slog.Info("validation passed")
+	return nil
+}
+
+func (m *Migrator) validateRegistryJWTSource(ctx context.Context) error {
+	if m.Source.ConfigDir == "" {
+		return fmt.Errorf("source config directory not detected — provide -source-certs with config.yaml, quay.pem, and quay.kid")
+	}
+	sourcePath := filepath.Join(m.Source.ConfigDir, runtimeConfigFile)
+	sourceCfg, err := config.Load(sourcePath)
+	if err != nil {
+		return fmt.Errorf("load source config for registry JWT key validation: %w", err)
+	}
+	if m.sourceRegistryJWTKey != nil {
+		if err := validateRegistryJWTSigningKey(ctx, m.Source.DBPath, sourceCfg, m.sourceRegistryJWTKey, m.sourceRegistryJWTKID); err != nil {
+			return fmt.Errorf("registry JWT key validation: %w", err)
+		}
+		return nil
+	}
+	key, kid, err := loadApprovedRegistryJWTSigningKey(ctx, m.Source.DBPath, m.Source.ConfigDir, sourceCfg, m.Runner, &m.persistedConfigFiles)
+	if err != nil {
+		return fmt.Errorf("registry JWT key validation: %w", err)
+	}
+	m.sourceRegistryJWTKey = key
+	m.sourceRegistryJWTKID = kid
 	return nil
 }
 

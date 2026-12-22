@@ -50,8 +50,13 @@ from data.registry_model import registry_model
 from image.oci import OCI_IMAGE_INDEX_CONTENT_TYPE
 from notifications import spawn_notification
 from util.audit import wrap_repository
+from util.names import conflicts_with_build_route
 from util.orgmirror import get_registry_adapter
 from util.repomirror.skopeomirror import SkopeoMirror, SkopeoResults
+from util.security.ssrf import (
+    resolve_proxy_config_for_ssrf,
+    validate_external_registry_reference,
+)
 from workers.repomirrorworker.manifest_utils import (
     ManifestSizeLimitExceeded,
     filter_manifests_by_architecture,
@@ -71,7 +76,7 @@ unmirrored_repositories = Gauge(
 )
 
 # Repository mirroring metrics
-repo_mirror_tags_pending = Gauge(
+repo_mirror_pending_tags = Gauge(
     "quay_repository_mirror_pending_tags",
     "Total number of tags pending synchronization for each mirrored repository",
     labelnames=["namespace", "repository"],
@@ -254,6 +259,41 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
     namespace = mirror.repository.namespace_user.username
     repository_name = mirror.repository.name
 
+    # Re-resolve the source immediately before use to catch persisted blocked
+    # configurations and DNS changes observed before the Skopeo invocation.
+    try:
+        validate_external_registry_reference(
+            mirror.external_reference,
+            resolve_dns=True,
+            allowed_hosts=app.config.get("SSRF_ALLOWED_HOSTS", []),
+            proxy_config=resolve_proxy_config_for_ssrf(
+                (mirror.external_registry_config or {}).get("proxy")
+            ),
+        )
+    except ValueError:
+        logger.warning(
+            "Repository mirror source validation failed for repository %s/%s",
+            namespace,
+            repository_name,
+        )
+        emit_log(
+            mirror,
+            "repo_mirror_sync_failed",
+            "end",
+            "Source registry location is not allowed",
+            tags="",
+            stdout="Not applicable",
+            stderr="Not applicable",
+        )
+        _update_mirror_metrics_on_failure(
+            namespace,
+            repository_name,
+            "invalid_source_registry",
+            sync_start_time,
+        )
+        release_mirror(mirror, RepoMirrorStatus.FAIL)
+        return RepoMirrorStatus.FAIL
+
     # Set sync status to in_progress (2)
     repo_mirror_last_sync_status.labels(
         namespace=namespace,
@@ -329,7 +369,7 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
         )
         # Set metrics for empty tag list - this is a success
         sync_duration = time.time() - sync_start_time
-        repo_mirror_tags_pending.labels(
+        repo_mirror_pending_tags.labels(
             namespace=namespace,
             repository=repository_name,
         ).set(0)
@@ -354,7 +394,7 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
     failed_tags = []
 
     # Set initial pending tags metric
-    repo_mirror_tags_pending.labels(
+    repo_mirror_pending_tags.labels(
         namespace=namespace,
         repository=repository_name,
     ).set(len(tags))
@@ -431,7 +471,7 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
 
             # Update pending tags metric after processing each tag
             remaining_tags = len(tags) - (tag_index + 1)
-            repo_mirror_tags_pending.labels(
+            repo_mirror_pending_tags.labels(
                 namespace=namespace,
                 repository=repository_name,
             ).set(remaining_tags)
@@ -1103,7 +1143,7 @@ def _update_mirror_metrics_on_failure(namespace, repository_name, failure_reason
     Helper function to update metrics when a mirror sync fails.
     """
     reason = failure_reason or "unknown_error"
-    repo_mirror_tags_pending.labels(
+    repo_mirror_pending_tags.labels(
         namespace=namespace,
         repository=repository_name,
     ).set(0)
@@ -1843,7 +1883,13 @@ def _ensure_local_repository(
     except Repository.DoesNotExist:
         pass
 
-    # Create new repository
+    # Only new repositories are subject to the build-route creation policy.
+    if conflicts_with_build_route(repo_name):
+        logger.warning(
+            "Skipping org mirror repository with build-route name %s/%s", org.username, repo_name
+        )
+        return None
+
     try:
         visibility_name = config.visibility.name
         new_repo = repository_model.create_repository(

@@ -10,6 +10,7 @@ from calendar import timegm
 from contextlib import contextmanager
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
+import pytest
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from httmock import HTTMock, all_requests, urlmatch
@@ -67,6 +68,7 @@ from endpoints.api.manifest import (
     ManageRepositoryManifestLabel,
     RepositoryManifestLabels,
 )
+from endpoints.api.mirror import RepoMirrorResource
 from endpoints.api.organization import (
     ApplicationInformation,
     Organization,
@@ -151,6 +153,7 @@ from endpoints.api.user import (
 from endpoints.building import PreparedBuild
 from endpoints.webhooks import webhooks
 from initdb import finished_database_for_testing, setup_database_for_testing
+from test.fixtures import mock_dns_for_ssrf_validation
 from test.helpers import assert_action_logged, check_transitive_modifications
 from util.morecollections import AttrDict
 from util.secscan.v4.fake import fake_security_scanner
@@ -3125,6 +3128,7 @@ class TestRepositoryEmail(ApiTestCase):
         self.assertEqual("simple", json["repository"])
 
 
+@pytest.mark.usefixtures("mock_dns_for_ssrf_validation")
 class TestRepositoryNotifications(ApiTestCase):
     def test_testnotification(self):
         self.login(ADMIN_ACCESS_USER)
@@ -4015,7 +4019,7 @@ class TestOrgRobots(ApiTestCase):
         self.login("globalreadonlysuperuser")
         params = dict(orgname=ORGANIZATION)
         for r in self.getJsonResponse(OrgRobotList, params=params)["robots"]:
-            assert "token" in r
+            assert r.get("token") is None
 
 
 class TestLogs(ApiTestCase):
@@ -4667,6 +4671,54 @@ class TestBuildTriggers(ApiTestCase):
         assert "id" in start_json
         self.assertEqual("build-name", start_json["display_name"])
         self.assertEqual(["bar"], start_json["tags"])
+
+    def test_list_build_triggers_as_globalreadonlysuperuser(self):
+        self.login("globalreadonlysuperuser")
+
+        json = self.getJsonResponse(
+            BuildTriggerList,
+            params=dict(repository=ADMIN_ACCESS_USER + "/building"),
+        )
+        self.assertEqual(1, len(json["triggers"]))
+
+        trigger = json["triggers"][0]
+        assert trigger["config"] == {}
+        assert trigger["can_invoke"] is False
+        assert trigger["build_source"] is not None
+
+    def test_get_build_trigger_as_globalreadonlysuperuser(self):
+        self.login("globalreadonlysuperuser")
+
+        json = self.getJsonResponse(
+            BuildTriggerList,
+            params=dict(repository=ADMIN_ACCESS_USER + "/building"),
+        )
+        trigger = json["triggers"][0]
+
+        trigger_json = self.getJsonResponse(
+            BuildTrigger,
+            params=dict(
+                repository=ADMIN_ACCESS_USER + "/building",
+                trigger_uuid=trigger["id"],
+            ),
+        )
+        assert trigger_json["config"] == {}
+        assert trigger_json["can_invoke"] is False
+        assert trigger_json["build_source"] is not None
+
+
+class TestRepoMirror(ApiTestCase):
+    def test_get_mirror_config_as_globalreadonlysuperuser(self):
+        self.login("globalreadonlysuperuser")
+
+        json = self.getJsonResponse(
+            RepoMirrorResource,
+            params=dict(repository=ADMIN_ACCESS_USER + "/mirrored"),
+        )
+        assert json["external_registry_username"] is None
+        assert json["external_registry_config"] == {}
+        assert json["external_reference"] is not None
+        assert json["is_enabled"] is True
 
 
 class TestUserAuthorizations(ApiTestCase):

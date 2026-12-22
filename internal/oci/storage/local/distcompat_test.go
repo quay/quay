@@ -2,14 +2,19 @@ package local
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
 
+	diststorage "github.com/distribution/distribution/v3/registry/storage"
 	storagedriver "github.com/distribution/distribution/v3/registry/storage/driver"
+	"github.com/distribution/reference"
 
 	"github.com/quay/quay/internal/dal/dbcore"
 	"github.com/quay/quay/internal/dal/metastore"
@@ -190,7 +195,7 @@ func TestDistDriver_MetadataLink_GetContent(t *testing.T) {
 	repoID, _ := store.EnsureRepository(ctx, oci.RepositoryName{Namespace: "lib", Name: "test"})
 	manifestDgst := digest.FromString("my-manifest")
 	layerDgst := digest.FromString("my-layer")
-	store.PutBlob(ctx, oci.BlobRecord{Digest: layerDgst, Size: 100})
+	store.PutRepositoryBlob(ctx, repoID, oci.BlobRecord{Digest: layerDgst, Size: 100})
 	store.PutManifest(ctx, repoID, oci.ManifestRecord{
 		Digest:      manifestDgst,
 		MediaType:   "application/vnd.oci.image.manifest.v1+json",
@@ -334,7 +339,7 @@ func TestDistDriver_MetadataLink_PutContent_NoOp(t *testing.T) {
 	}
 }
 
-func TestDistDriver_ManifestBlobFallbackFromMetadata(t *testing.T) {
+func TestDistDriver_ManifestBlobIsOnlyReadFromSQLiteWithNoFallback(t *testing.T) {
 	dd, _, store := setupDistTest(t)
 	ctx := t.Context()
 
@@ -355,34 +360,15 @@ func TestDistDriver_ManifestBlobFallbackFromMetadata(t *testing.T) {
 
 	blobPath := "/docker/registry/v2/blobs/sha256/" + manifestDgst.Encoded()[:2] + "/" + manifestDgst.Encoded() + "/data"
 
-	got, err := dd.GetContent(ctx, blobPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, manifestContent) {
-		t.Errorf("GetContent = %s, want %s", got, manifestContent)
-	}
+	// data is not served from blob path, only from SQLite
+	_, err = dd.GetContent(ctx, blobPath)
+	requirePathNotFound(t, err)
 
-	rc, err := dd.Reader(ctx, blobPath, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = rc.Close() }()
-	read, err := io.ReadAll(rc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(read, manifestContent) {
-		t.Errorf("Reader = %s, want %s", read, manifestContent)
-	}
+	_, err = dd.Reader(ctx, blobPath, 0)
+	requirePathNotFound(t, err)
 
-	info, err := dd.Stat(ctx, blobPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Size() != int64(len(manifestContent)) {
-		t.Errorf("Stat size = %d, want %d", info.Size(), len(manifestContent))
-	}
+	_, err = dd.Stat(ctx, blobPath)
+	requirePathNotFound(t, err)
 }
 
 func TestDistDriver_ListTags(t *testing.T) {
@@ -406,6 +392,57 @@ func TestDistDriver_ListTags(t *testing.T) {
 	}
 }
 
+// TestDistDriver_TagServiceList_MatchesUpstreamTagStore is a regression test
+// for the distribution v3.1.x TagService.List method, which Walks the
+// _manifests/tags directory and Stats each child to decide whether it is a
+// leaf. Before isVirtualDir recognized individual tag directories
+// (_manifests/tags/<tag>), Stat returned PathNotFoundError for every tag,
+// Walk treated each as "removed mid-walk", and List silently returned zero
+// tags instead of the full set. All()/Lookup() were unaffected because they
+// call driver.List directly rather than Walk, which is why only paginated
+// tag listing (and everything downstream of it, like OCI conformance's
+// tags/list checks) broke.
+func TestDistDriver_TagServiceList_MatchesUpstreamTagStore(t *testing.T) {
+	dd, _, store := setupDistTest(t)
+	ctx := t.Context()
+
+	repoID, err := store.EnsureRepository(ctx, oci.RepositoryName{Namespace: "lib", Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"v1", "v2", "v3"} {
+		if _, err := store.PutManifest(ctx, repoID, oci.ManifestRecord{
+			Digest: digest.FromString(tag), MediaType: "application/vnd.oci.image.manifest.v1+json",
+			Content: []byte(`{}`), Tag: tag,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reg, err := diststorage.NewRegistry(ctx, dd, diststorage.EnableDelete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := reference.WithName("lib/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := reg.Repository(ctx, named)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := repo.Tags(ctx).List(ctx, -1, "")
+	if err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("List() error = %v", err)
+	}
+	slices.Sort(got)
+	want := []string{"v1", "v2", "v3"}
+	if !slices.Equal(got, want) {
+		t.Errorf("List() = %v, want %v", got, want)
+	}
+}
+
 func TestDistDriver_RedirectURL(t *testing.T) {
 	dd, _, _ := setupDistTest(t)
 	url, err := dd.RedirectURL(nil, "/any/path")
@@ -415,4 +452,261 @@ func TestDistDriver_RedirectURL(t *testing.T) {
 	if url != "" {
 		t.Errorf("RedirectURL = %q, want empty", url)
 	}
+}
+
+// errStubMetaStore is a minimal MetadataStore mock that returns a configurable
+// error from GetRepositoryID. All other methods return errNotImplemented.
+type errStubMetaStore struct {
+	getRepoErr error
+}
+
+var errNotImplemented = errors.New("not implemented")
+
+func (s *errStubMetaStore) EnsureRepository(context.Context, oci.RepositoryName) (int64, error) {
+	return 0, errNotImplemented
+}
+func (s *errStubMetaStore) PutManifest(context.Context, int64, oci.ManifestRecord) (int64, error) {
+	return 0, errNotImplemented
+}
+func (s *errStubMetaStore) DeleteManifest(context.Context, int64, digest.Digest) error {
+	return errNotImplemented
+}
+func (s *errStubMetaStore) PutBlob(context.Context, oci.BlobRecord) (int64, error) {
+	return 0, errNotImplemented
+}
+func (s *errStubMetaStore) PutTag(context.Context, int64, oci.TagRecord) (int64, error) {
+	return 0, errNotImplemented
+}
+func (s *errStubMetaStore) DeleteTag(context.Context, int64, string) error { return errNotImplemented }
+func (s *errStubMetaStore) GetRepositoryID(_ context.Context, _ oci.RepositoryName) (int64, error) {
+	return 0, s.getRepoErr
+}
+func (s *errStubMetaStore) GetTagDigest(context.Context, int64, string) (digest.Digest, error) {
+	return "", errNotImplemented
+}
+func (s *errStubMetaStore) GetManifestDigest(context.Context, int64, digest.Digest) (digest.Digest, error) {
+	return "", errNotImplemented
+}
+
+func (s *errStubMetaStore) BlobExists(context.Context, digest.Digest) (bool, error) {
+	return false, errNotImplemented
+}
+func (s *errStubMetaStore) BlobLinkedToRepo(context.Context, int64, digest.Digest) (bool, error) {
+	return false, errNotImplemented
+}
+func (s *errStubMetaStore) ListTags(context.Context, int64) ([]string, error) {
+	return nil, errNotImplemented
+}
+func (s *errStubMetaStore) ListRepositories(context.Context) ([]oci.RepositoryName, error) {
+	return nil, errNotImplemented
+}
+func (s *errStubMetaStore) ListReferrers(context.Context, int64, digest.Digest, string) ([]oci.ReferrerRecord, error) {
+	return nil, errNotImplemented
+}
+func (s *errStubMetaStore) PutRepositoryBlob(context.Context, int64, oci.BlobRecord) (int64, error) {
+	return 0, errNotImplemented
+}
+func (s *errStubMetaStore) PutUploadedBlob(context.Context, int64, digest.Digest) error {
+	return errNotImplemented
+}
+func (s *errStubMetaStore) DeleteUploadedBlob(context.Context, int64, digest.Digest) (int64, error) {
+	return 0, errNotImplemented
+}
+func (s *errStubMetaStore) CleanExpiredUploadedBlobs(context.Context) error { return errNotImplemented }
+func (s *errStubMetaStore) GetManifestForServing(context.Context, int64, digest.Digest) (content []byte, mediaType string, err error) {
+	return nil, "", errNotImplemented
+}
+
+func TestDistDriver_GetRepositoryID_PropagatesNonNotExistError(t *testing.T) {
+	dbErr := errors.New("database connection timeout")
+	stub := &errStubMetaStore{getRepoErr: dbErr}
+	dd := NewDistDriver(nil, stub)
+	ctx := t.Context()
+
+	t.Run("getMetadataContent", func(t *testing.T) {
+		tagPath := "/docker/registry/v2/repositories/lib/test/_manifests/tags/latest/current/link"
+		_, err := dd.GetContent(ctx, tagPath)
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		var pnf storagedriver.PathNotFoundError
+		if errors.As(err, &pnf) {
+			t.Fatalf("non-ErrNotExist error was converted to PathNotFoundError: %v", err)
+		}
+		if !errors.Is(err, dbErr) {
+			t.Fatalf("expected original error %q, got %q", dbErr, err)
+		}
+	})
+
+	t.Run("listTags", func(t *testing.T) {
+		tagsDir := "/docker/registry/v2/repositories/lib/test/_manifests/tags"
+		_, err := dd.List(ctx, tagsDir)
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		var pnf storagedriver.PathNotFoundError
+		if errors.As(err, &pnf) {
+			t.Fatalf("non-ErrNotExist error was converted to PathNotFoundError: %v", err)
+		}
+		if !errors.Is(err, dbErr) {
+			t.Fatalf("expected original error %q, got %q", dbErr, err)
+		}
+	})
+
+	t.Run("deleteLayerLink", func(t *testing.T) {
+		layerPath := "/docker/registry/v2/repositories/lib/test/_layers/sha256/aabbccdd/link"
+		err := dd.Delete(ctx, layerPath)
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		var pnf storagedriver.PathNotFoundError
+		if errors.As(err, &pnf) {
+			t.Fatalf("non-ErrNotExist error was converted to PathNotFoundError: %v", err)
+		}
+		if !errors.Is(err, dbErr) {
+			t.Fatalf("expected original error %q, got %q", dbErr, err)
+		}
+	})
+
+	t.Run("statMetadata", func(t *testing.T) {
+		tagPath := "/docker/registry/v2/repositories/lib/test/_manifests/tags/latest/current/link"
+		_, err := dd.Stat(ctx, tagPath)
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		var pnf storagedriver.PathNotFoundError
+		if errors.As(err, &pnf) {
+			t.Fatalf("non-ErrNotExist error was converted to PathNotFoundError: %v", err)
+		}
+		if !errors.Is(err, dbErr) {
+			t.Fatalf("expected original error %q, got %q", dbErr, err)
+		}
+	})
+}
+
+func TestDistDriver_GetRepositoryID_ErrNotExist_ReturnsPathNotFound(t *testing.T) {
+	notExistErr := fmt.Errorf("get repository lib/test: %w", oci.ErrNotExist)
+	stub := &errStubMetaStore{getRepoErr: notExistErr}
+	dd := NewDistDriver(nil, stub)
+	ctx := t.Context()
+
+	t.Run("getMetadataContent", func(t *testing.T) {
+		tagPath := "/docker/registry/v2/repositories/lib/test/_manifests/tags/latest/current/link"
+		_, err := dd.GetContent(ctx, tagPath)
+		requirePathNotFound(t, err)
+	})
+
+	t.Run("listTags", func(t *testing.T) {
+		tagsDir := "/docker/registry/v2/repositories/lib/test/_manifests/tags"
+		_, err := dd.List(ctx, tagsDir)
+		requirePathNotFound(t, err)
+	})
+
+	t.Run("deleteLayerLink", func(t *testing.T) {
+		layerPath := "/docker/registry/v2/repositories/lib/test/_layers/sha256/aabbccdd/link"
+		err := dd.Delete(ctx, layerPath)
+		requirePathNotFound(t, err)
+	})
+
+	t.Run("statMetadata", func(t *testing.T) {
+		tagPath := "/docker/registry/v2/repositories/lib/test/_manifests/tags/latest/current/link"
+		_, err := dd.Stat(ctx, tagPath)
+		requirePathNotFound(t, err)
+	})
+}
+
+func revisionLinkPath(repo string, dgst digest.Digest) string {
+	return fmt.Sprintf("/docker/registry/v2/repositories/%s/_manifests/revisions/sha256/%s/link", repo, dgst.Encoded())
+}
+
+func TestDistDriver_ManifestRevisionLink_MetadataHit(t *testing.T) {
+	dd, _, store := setupDistTest(t)
+	ctx := t.Context()
+
+	repoID, err := store.EnsureRepository(ctx, oci.RepositoryName{Namespace: "lib", Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dgst := digest.FromString("metadata-hit-manifest")
+	if _, err := store.PutManifest(ctx, repoID, oci.ManifestRecord{
+		Digest:    dgst,
+		MediaType: "application/vnd.oci.image.manifest.v1+json",
+		Content:   []byte(`{"schemaVersion":2}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := dd.GetContent(ctx, revisionLinkPath("lib/test", dgst))
+	if err != nil {
+		t.Fatalf("expected metadata hit to resolve, got: %v", err)
+	}
+	if string(got) != dgst.String() {
+		t.Fatalf("got %q, want %q", got, dgst.String())
+	}
+}
+
+func TestDistDriver_ManifestRevisionLink_BlobOnlyFallback(t *testing.T) {
+	dd, blobs, store := setupDistTest(t)
+	ctx := t.Context()
+
+	if _, err := store.EnsureRepository(ctx, oci.RepositoryName{Namespace: "lib", Name: "test"}); err != nil {
+		t.Fatal(err)
+	}
+
+	content := []byte("blob-only-manifest-content")
+	dgst := digest.FromBytes(content)
+	if err := blobs.PutContent(ctx, dgst, content); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := dd.GetContent(ctx, revisionLinkPath("lib/test", dgst))
+	requirePathNotFound(t, err)
+}
+
+func TestDistDriver_ManifestRevisionLink_BothAbsent(t *testing.T) {
+	dd, _, store := setupDistTest(t)
+	ctx := t.Context()
+
+	if _, err := store.EnsureRepository(ctx, oci.RepositoryName{Namespace: "lib", Name: "test"}); err != nil {
+		t.Fatal(err)
+	}
+
+	dgst := digest.FromString("nonexistent-manifest")
+	_, err := dd.GetContent(ctx, revisionLinkPath("lib/test", dgst))
+	requirePathNotFound(t, err)
+}
+
+func TestDistDriver_ManifestRevisionLink_RepoIsolation(t *testing.T) {
+	dd, _, store := setupDistTest(t)
+	ctx := t.Context()
+
+	repoA, err := store.EnsureRepository(ctx, oci.RepositoryName{Namespace: "org", Name: "repo-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureRepository(ctx, oci.RepositoryName{Namespace: "org", Name: "repo-b"}); err != nil {
+		t.Fatal(err)
+	}
+
+	dgst := digest.FromString("repo-a-only-manifest")
+	if _, err := store.PutManifest(ctx, repoA, oci.ManifestRecord{
+		Digest:    dgst,
+		MediaType: "application/vnd.oci.image.manifest.v1+json",
+		Content:   []byte(`{"schemaVersion":2}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Should resolve in repo-a
+	got, err := dd.GetContent(ctx, revisionLinkPath("org/repo-a", dgst))
+	if err != nil {
+		t.Fatalf("repo-a should resolve: %v", err)
+	}
+	if string(got) != dgst.String() {
+		t.Fatalf("got %q, want %q", got, dgst.String())
+	}
+
+	// Should NOT resolve in repo-b (metadata is repo-scoped)
+	_, err = dd.GetContent(ctx, revisionLinkPath("org/repo-b", dgst))
+	requirePathNotFound(t, err)
 }

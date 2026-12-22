@@ -4,9 +4,139 @@ import {
   mailpit,
   uniqueName,
   WebhookReceiver,
+  getTestUsers,
 } from '../../fixtures';
 
 test.describe('Repository Notifications', {tag: ['@repository']}, () => {
+  test(
+    'filters, sorts, paginates, and selects matching notifications',
+    {tag: '@PROJQUAY-14062'},
+    async ({authenticatedPage, api}) => {
+      const org = await api.organization('notificationfilter');
+      const repo = await api.repository(org.name, 'notificationfilterrepo');
+      const matchingTitles = Array.from(
+        {length: 21},
+        (_, index) =>
+          `Filtered notification ${String(index + 1).padStart(2, '0')}`,
+      );
+
+      await Promise.all([
+        ...matchingTitles.map((title) =>
+          api.notification(
+            org.name,
+            repo.name,
+            'repo_push',
+            'webhook',
+            {url: 'https://example.com/notification-filter'},
+            title,
+          ),
+        ),
+        api.notification(
+          org.name,
+          repo.name,
+          'build_failure',
+          'webhook',
+          {url: 'https://example.com/notification-filter-build'},
+          'Unfiltered notification',
+        ),
+      ]);
+
+      await authenticatedPage.goto(
+        `/repository/${org.name}/${repo.name}?tab=settings`,
+      );
+      await authenticatedPage
+        .getByTestId('settings-tab-eventsandnotifications')
+        .click();
+
+      const pagination = authenticatedPage.getByTestId(
+        'notifications-pagination',
+      );
+      const notificationsTable = authenticatedPage.getByTestId(
+        'notifications-table',
+      );
+      await expect(pagination).toContainText('1 - 20 of 22');
+
+      await pagination.getByRole('button', {name: 'Go to next page'}).click();
+      await expect(pagination).toContainText('21 - 22 of 22');
+
+      await authenticatedPage
+        .getByRole('button', {name: 'Filter', exact: true})
+        .click();
+      await authenticatedPage
+        .getByTestId('notifications-filter-status')
+        .hover();
+      await authenticatedPage.getByRole('checkbox', {name: 'Disabled'}).check();
+
+      await expect(pagination).toContainText('0 - 0 of 0');
+      await expect(notificationsTable.locator('tbody')).toHaveCount(0);
+      await expect(
+        authenticatedPage.getByTestId('notifications-actions-dropdown'),
+      ).toBeDisabled();
+      await authenticatedPage
+        .getByTestId('notifications-selection-dropdown')
+        .click();
+      await expect(
+        authenticatedPage.getByTestId('select-all-items-action'),
+      ).toHaveText('Select all (0)');
+
+      await authenticatedPage
+        .getByRole('button', {name: 'Filter', exact: true})
+        .click();
+      await authenticatedPage
+        .getByTestId('notifications-filter-status')
+        .hover();
+      await authenticatedPage
+        .getByRole('checkbox', {name: 'Disabled'})
+        .uncheck();
+      await authenticatedPage
+        .getByRole('button', {name: 'Filter', exact: true})
+        .click();
+
+      await expect(pagination).toContainText('1 - 20 of 22');
+
+      await authenticatedPage
+        .getByRole('button', {name: 'Filter', exact: true})
+        .click();
+      await authenticatedPage.getByRole('button', {name: 'Events'}).hover();
+      await authenticatedPage.getByLabel('Push to Repository').check();
+
+      await expect(pagination).toContainText('1 - 20 of 21');
+      await expect(
+        authenticatedPage.getByText('Unfiltered notification', {exact: true}),
+      ).not.toBeVisible();
+
+      await authenticatedPage
+        .getByTestId('notifications-selection-dropdown')
+        .click();
+      const selectAllItems = authenticatedPage.getByTestId(
+        'select-all-items-action',
+      );
+      await expect(selectAllItems).toHaveText('Select all (21)');
+      await selectAllItems.click();
+      await expect(
+        authenticatedPage.getByTestId('notifications-actions-dropdown'),
+      ).toBeEnabled();
+      await expect(
+        authenticatedPage.getByTestId('notifications-selected-count'),
+      ).toHaveText('21');
+
+      const titleHeader = authenticatedPage.getByRole('columnheader', {
+        name: 'Title',
+      });
+      await titleHeader.getByRole('button').click();
+      await expect(titleHeader).toHaveAttribute('aria-sort', 'descending');
+      await expect(
+        notificationsTable.getByText('Filtered notification 21', {exact: true}),
+      ).toBeVisible();
+
+      await pagination.getByRole('button', {name: 'Go to next page'}).click();
+      await expect(pagination).toContainText('21 - 21 of 21');
+      await expect(
+        notificationsTable.getByText('Filtered notification 01', {exact: true}),
+      ).toBeVisible();
+    },
+  );
+
   test('renders and expands notification details', async ({
     authenticatedPage,
     api,
@@ -345,7 +475,7 @@ test.describe('Repository Notifications', {tag: ['@repository']}, () => {
 
   test(
     'creates email notification with authorization flow',
-    {tag: '@feature:MAILING'},
+    {tag: ['@feature:MAILING', '@PROJQUAY-7098']},
     async ({authenticatedPage, api}) => {
       // Create test organization with repository
       const org = await api.organization('emailnotif');
@@ -396,6 +526,9 @@ test.describe('Repository Notifications', {tag: ['@repository']}, () => {
       await expect(
         authenticatedPage.getByText('Email Authorization'),
       ).toBeVisible();
+      await expect(
+        authenticatedPage.getByText('Unable to verify email'),
+      ).not.toBeVisible();
 
       // Click Send Authorized Email
       await authenticatedPage.getByTestId('send-authorized-email-btn').click();
@@ -507,7 +640,9 @@ test.describe('Repository Notifications', {tag: ['@repository']}, () => {
   test('recipient field: teams, users, and create team modal', async ({
     authenticatedPage,
     api,
+    quayConfig,
   }) => {
+    const username = getTestUsers(quayConfig).user.username;
     // Create test organization with repository and team
     const org = await api.organization('recipnotif');
     const repo = await api.repository(org.name, 'reciprepo');
@@ -584,10 +719,10 @@ test.describe('Repository Notifications', {tag: ['@repository']}, () => {
 
     // Search for user
     await entitySearch.click();
-    await entitySearch.locator('input').fill('testuser');
+    await entitySearch.locator('input').fill(username);
 
     // Wait for search results and select user
-    await authenticatedPage.getByTestId('testuser').click();
+    await authenticatedPage.getByTestId(username).click();
 
     // Enter title
     await authenticatedPage
@@ -847,7 +982,7 @@ test.describe('Repository Notifications', {tag: ['@repository']}, () => {
 
   test(
     'build event notification delivered via webhook',
-    {tag: ['@feature:BUILD_SUPPORT', '@PROJQUAY-11626']},
+    {tag: ['@feature:BUILD_SUPPORT', '@PROJQUAY-11626', '@webhook']},
     async ({api}) => {
       // Build trigger + webhook wait (240s) + overhead; build may queue behind concurrent tests
       test.setTimeout(300_000);
@@ -883,6 +1018,48 @@ test.describe('Repository Notifications', {tag: ['@repository']}, () => {
           240000,
         );
         expect(webhook, 'build_success webhook not received').not.toBeNull();
+        expect(webhook!.body.repository).toBe(`${org.name}/${repo.name}`);
+        expect(webhook!.body.build_id).toBe(build.buildId);
+      } finally {
+        await receiver.stop();
+      }
+    },
+  );
+
+  test(
+    'build_start notification delivered via webhook',
+    {tag: ['@feature:BUILD_SUPPORT', '@PROJQUAY-12196', '@webhook']},
+    async ({api}) => {
+      test.setTimeout(300_000);
+      const org = await api.organization('buildstartwh');
+      const repo = await api.repository(org.name, 'buildstartrepo');
+
+      const receiver = new WebhookReceiver();
+      await receiver.start();
+
+      try {
+        await api.notification(
+          org.name,
+          repo.name,
+          'build_start',
+          'webhook',
+          {url: receiver.getUrl()},
+          'Build Start Webhook',
+        );
+
+        const build = await api.build(
+          org.name,
+          repo.name,
+          'FROM scratch\nLABEL build="build-start-test"\n',
+        );
+
+        const webhook = await receiver.waitForWebhook(
+          (req) =>
+            req.body.build_id === build.buildId &&
+            req.body.repository === `${org.name}/${repo.name}`,
+          240000,
+        );
+        expect(webhook, 'build_start webhook not received').not.toBeNull();
         expect(webhook!.body.repository).toBe(`${org.name}/${repo.name}`);
         expect(webhook!.body.build_id).toBe(build.buildId);
       } finally {

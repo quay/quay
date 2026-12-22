@@ -22,6 +22,52 @@ def test_bootstrap_token_expiration_must_be_positive():
             validate(value, schema)
 
 
+def test_oauth_application_maximum_token_count_is_optional_positive_integer():
+    schema = CONFIG_SCHEMA["properties"]["OAUTH_APPLICATION_MAXIMUM_TOKEN_COUNT"]
+
+    validate(None, schema)
+    validate(1, schema)
+
+    for value in [0, -1, "1"]:
+        with pytest.raises(ValidationError):
+            validate(value, schema)
+
+
+def test_robot_api_token_exchange_requires_robot_api_tokens():
+    assert DefaultConfig.FEATURE_ROBOT_API_TOKENS is False
+    assert DefaultConfig.FEATURE_ROBOT_API_TOKEN_EXCHANGE is False
+
+    schema = {
+        "type": "object",
+        "allOf": CONFIG_SCHEMA["allOf"],
+        "properties": {
+            "FEATURE_ROBOT_API_TOKENS": CONFIG_SCHEMA["properties"]["FEATURE_ROBOT_API_TOKENS"],
+            "FEATURE_ROBOT_API_TOKEN_EXCHANGE": CONFIG_SCHEMA["properties"][
+                "FEATURE_ROBOT_API_TOKEN_EXCHANGE"
+            ],
+        },
+    }
+
+    validate(
+        {"FEATURE_ROBOT_API_TOKENS": False, "FEATURE_ROBOT_API_TOKEN_EXCHANGE": False},
+        schema,
+    )
+    validate(
+        {"FEATURE_ROBOT_API_TOKENS": True, "FEATURE_ROBOT_API_TOKEN_EXCHANGE": False},
+        schema,
+    )
+    validate(
+        {"FEATURE_ROBOT_API_TOKENS": True, "FEATURE_ROBOT_API_TOKEN_EXCHANGE": True},
+        schema,
+    )
+
+    with pytest.raises(ValidationError):
+        validate(
+            {"FEATURE_ROBOT_API_TOKENS": False, "FEATURE_ROBOT_API_TOKEN_EXCHANGE": True},
+            schema,
+        )
+
+
 def test_bootstrap_token_owner_required_when_programmatic_bootstrap_enabled():
     schema = {
         "type": "object",
@@ -179,6 +225,130 @@ def test_programmatic_token_k8s_namespace_accepts_valid_dns_labels(value):
 )
 def test_programmatic_token_k8s_namespace_rejects_invalid_dns_labels(value):
     schema = CONFIG_SCHEMA["properties"]["PROGRAMMATIC_TOKEN_K8S_NAMESPACE"]
+
+    with pytest.raises(ValidationError):
+        validate(value, schema)
+
+
+class TestGunicornTimeoutSchema:
+    @pytest.mark.parametrize("field", ["GUNICORN_REGISTRY_TIMEOUT", "GUNICORN_WEB_TIMEOUT"])
+    def test_accepts_valid_timeout(self, field):
+        schema = CONFIG_SCHEMA["properties"][field]
+        for value in [30, 60, 300]:
+            validate(value, schema)
+
+    @pytest.mark.parametrize("field", ["GUNICORN_REGISTRY_TIMEOUT", "GUNICORN_WEB_TIMEOUT"])
+    def test_rejects_timeout_below_minimum(self, field):
+        schema = CONFIG_SCHEMA["properties"][field]
+        for value in [0, 1, 29]:
+            with pytest.raises(ValidationError):
+                validate(value, schema)
+
+    @pytest.mark.parametrize("field", ["GUNICORN_REGISTRY_TIMEOUT", "GUNICORN_WEB_TIMEOUT"])
+    def test_rejects_timeout_above_maximum(self, field):
+        schema = CONFIG_SCHEMA["properties"][field]
+        for value in [301, 600, 1800, 3600, 7200]:
+            with pytest.raises(ValidationError):
+                validate(value, schema)
+
+    @pytest.mark.parametrize("field", ["GUNICORN_REGISTRY_TIMEOUT", "GUNICORN_WEB_TIMEOUT"])
+    def test_rejects_non_integer_timeout(self, field):
+        schema = CONFIG_SCHEMA["properties"][field]
+        for value in ["300", 30.5]:
+            with pytest.raises(ValidationError):
+                validate(value, schema)
+
+    def test_default_registry_timeout(self):
+        assert DefaultConfig.GUNICORN_REGISTRY_TIMEOUT == 30
+
+    def test_default_web_timeout(self):
+        assert DefaultConfig.GUNICORN_WEB_TIMEOUT == 30
+
+
+class TestNginxTimeoutSchema:
+    @pytest.mark.parametrize("value", ["3600s", "1h", "120", "2000s", "5m"])
+    def test_manifests_timeout_accepts_valid_nginx_time_strings(self, value):
+        schema = CONFIG_SCHEMA["properties"]["MANIFESTS_ENDPOINT_READ_TIMEOUT"]
+        validate(value, schema)
+
+    @pytest.mark.parametrize("value", ["3600", "120", "60", "2000"])
+    def test_blob_upload_timeout_accepts_valid_seconds(self, value):
+        schema = CONFIG_SCHEMA["properties"]["BLOB_UPLOAD_CLIENT_BODY_TIMEOUT"]
+        validate(value, schema)
+
+    @pytest.mark.parametrize(
+        "field",
+        ["BLOB_UPLOAD_CLIENT_BODY_TIMEOUT", "MANIFESTS_ENDPOINT_READ_TIMEOUT"],
+    )
+    @pytest.mark.parametrize("value", [0, -1, 3600, True])
+    def test_rejects_non_string_values(self, field, value):
+        schema = CONFIG_SCHEMA["properties"][field]
+        with pytest.raises(ValidationError):
+            validate(value, schema)
+
+    @pytest.mark.parametrize("value", ["not-a-timeout", "abc", "3600s", "1h", "1.5", ""])
+    def test_blob_upload_timeout_rejects_invalid_format(self, value):
+        schema = CONFIG_SCHEMA["properties"]["BLOB_UPLOAD_CLIENT_BODY_TIMEOUT"]
+        with pytest.raises(ValidationError):
+            validate(value, schema)
+
+    @pytest.mark.parametrize("value", ["on", "off", "always"])
+    def test_lingering_close_accepts_valid_values(self, value):
+        schema = CONFIG_SCHEMA["properties"]["BLOB_UPLOAD_LINGERING_CLOSE"]
+        validate(value, schema)
+
+    @pytest.mark.parametrize("value", ["yes", "true", "none", ""])
+    def test_lingering_close_rejects_invalid_values(self, value):
+        schema = CONFIG_SCHEMA["properties"]["BLOB_UPLOAD_LINGERING_CLOSE"]
+        with pytest.raises(ValidationError):
+            validate(value, schema)
+
+    @pytest.mark.parametrize(
+        "field",
+        ["BLOB_UPLOAD_LINGERING_TIME", "BLOB_UPLOAD_LINGERING_TIMEOUT"],
+    )
+    @pytest.mark.parametrize("value", ["60", "30", "120"])
+    def test_lingering_time_accepts_valid_seconds(self, field, value):
+        schema = CONFIG_SCHEMA["properties"][field]
+        validate(value, schema)
+
+    @pytest.mark.parametrize(
+        "field",
+        ["BLOB_UPLOAD_LINGERING_TIME", "BLOB_UPLOAD_LINGERING_TIMEOUT"],
+    )
+    @pytest.mark.parametrize("value", ["60s", "1m", "abc", ""])
+    def test_lingering_time_rejects_invalid_format(self, field, value):
+        schema = CONFIG_SCHEMA["properties"][field]
+        with pytest.raises(ValidationError):
+            validate(value, schema)
+
+
+class TestManifestsEndpointMaxBodySizeSchema:
+    @pytest.mark.parametrize("value", ["1M", "2M", "4M"])
+    def test_accepts_values_up_to_4m(self, value):
+        schema = CONFIG_SCHEMA["properties"]["MANIFESTS_ENDPOINT_MAX_BODY_SIZE"]
+        validate(value, schema)
+
+    @pytest.mark.parametrize(
+        "value",
+        ["5M", "6M", "10M", "20G", "0M", "512K", "2MB", "2m", "1.5M", "M", "", 2, True],
+    )
+    def test_rejects_invalid_values(self, value):
+        schema = CONFIG_SCHEMA["properties"]["MANIFESTS_ENDPOINT_MAX_BODY_SIZE"]
+        with pytest.raises(ValidationError):
+            validate(value, schema)
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_sha512_digests_flag_accepts_booleans(value):
+    schema = CONFIG_SCHEMA["properties"]["FEATURE_SHA512_DIGESTS"]
+
+    validate(value, schema)
+
+
+@pytest.mark.parametrize("value", ["true", 1, None])
+def test_sha512_digests_flag_rejects_non_booleans(value):
+    schema = CONFIG_SCHEMA["properties"]["FEATURE_SHA512_DIGESTS"]
 
     with pytest.raises(ValidationError):
         validate(value, schema)

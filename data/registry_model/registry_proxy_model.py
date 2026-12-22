@@ -2,18 +2,22 @@ from __future__ import annotations
 
 import json
 import logging
+import random
+import time
 from typing import Callable
 
-from peewee import Select, fn
+from peewee import fn
 
 import features
 from app import app, proxy_cache_blob_queue, storage
-from data.database import ImageStorage, ImageStoragePlacement
+from data.database import (
+    ImageStorage,
+    ImageStoragePlacement,
+)
 from data.database import Manifest as ManifestTable
 from data.database import ManifestBlob, ManifestChild
 from data.database import Tag as TagTable
 from data.database import (
-    db,
     db_disallow_replica_use,
     db_transaction,
     get_epoch_timestamp_ms,
@@ -27,7 +31,7 @@ from data.model import (
     namespacequota,
     oci,
 )
-from data.model.oci.manifest import is_child_manifest
+from data.model.oci.manifest import _ManifestAlreadyExists
 from data.model.proxy_cache import get_proxy_cache_config_for_org
 from data.model.quota import (
     QuotaOperation,
@@ -43,10 +47,6 @@ from data.model.storage import (
     with_blob_lock_or_fallback,
 )
 from data.registry_model.blobuploader import (
-    BlobDigestMismatchException,
-    BlobRangeMismatchException,
-    BlobTooLargeException,
-    BlobUploadException,
     BlobUploadSettings,
     complete_when_uploaded,
     create_blob_upload,
@@ -66,8 +66,9 @@ from image.oci import OCI_IMAGE_INDEX_CONTENT_TYPE, OCI_IMAGE_MANIFEST_CONTENT_T
 from image.shared import ManifestException
 from image.shared.interfaces import ManifestInterface
 from image.shared.schemas import parse_manifest_from_bytes
-from proxy import Proxy, UpstreamRegistryError
+from proxy import REGISTRY_URLS, Proxy, UpstreamAuthError, UpstreamRegistryError
 from util.bytes import Bytes
+from util.names import conflicts_with_build_route
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ class ProxyModel(OCIModel):
         # we only create a repository for images that exist upstream, and if
         # we're not given a manifest reference then we can't check whether the
         # image exists upstream or not, so we refuse to create the repo.
-        if manifest_ref is None:
+        if manifest_ref is None or conflicts_with_build_route(repo_name):
             return None
 
         try:
@@ -143,6 +144,16 @@ class ProxyModel(OCIModel):
         repo = create_repository(
             namespace_name, repo_name, self._user, visibility=visibility, proxy_cache=True
         )
+
+        if repo is None:
+            # Possible race condition: in parallel pulls of different tags from the same
+            # repository, each tag request might try and create the repo. The repo can only
+            # be created by one call, create_repo returns None otherwise. Only raise a fault if
+            # the repository actually doesn't exist
+            repo = get_repository(namespace_name, repo_name)
+            if repo is None:
+                return None
+
         return RepositoryReference.for_repo_obj(
             repo,
             namespace_name,
@@ -291,6 +302,8 @@ class ProxyModel(OCIModel):
             )
         except ManifestDoesNotExist:
             raise
+        except UpstreamAuthError:
+            raise ManifestDoesNotExist("upstream authentication failed")
         except UpstreamRegistryError:
             # when the upstream fetch fails, we only return the tag if
             # it isn't yet expired. note that we don't bump the tag's
@@ -370,6 +383,8 @@ class ProxyModel(OCIModel):
             )
         except ManifestDoesNotExist as e:
             raise TagDoesNotExist(str(e))
+        except UpstreamAuthError as e:
+            raise TagDoesNotExist(str(e))
         except UpstreamRegistryError:
             # when the upstream fetch fails, we only return the tag if
             # it isn't yet expired. note that we don't bump the tag's
@@ -392,6 +407,36 @@ class ProxyModel(OCIModel):
 
         return tag
 
+    def _create_manifest_handling_race(self, create_manifest_fn, repo_ref, manifest, manifest_ref):
+        """
+        Handles insert manifst race conditions: if multiple, concurrent requests try to insert
+        the same manifest (for instance, multiple tags are being pulled from upstream,
+        all connected to the same manifest bytes), only one manifest insert will
+        succeed, the rest will most likely raise an exception. This exception must be caught and handled,
+        all tags must be stored properly in the database after a pull.
+        """
+        max_attempts = 5
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return create_manifest_fn(repo_ref, manifest, manifest_ref)
+            except _ManifestAlreadyExists as e:
+                if attempt == max_attempts:
+                    logger.error(
+                        "Could not insert manifest %s after %d attempts",
+                        manifest.digest,
+                        attempt,
+                    )
+                    raise
+                delay = random.uniform(0.0, 0.5)
+                logger.debug(
+                    "Lost race on manifest insert (attempt %d/%d), retrying after %.2f seconds, exception: %s",
+                    attempt,
+                    max_attempts,
+                    delay,
+                    e,
+                )
+                time.sleep(delay)
+
     def _create_and_tag_manifest(
         self,
         repo_ref: RepositoryReference,
@@ -410,7 +455,9 @@ class ProxyModel(OCIModel):
         """
         self._proxy.manifest_exists(manifest_ref, ACCEPTED_MEDIA_TYPES)
         upstream_manifest = self._pull_upstream_manifest(repo_ref.name, manifest_ref)
-        manifest, tag = create_manifest_fn(repo_ref, upstream_manifest, manifest_ref)
+        manifest, tag = self._create_manifest_handling_race(
+            create_manifest_fn, repo_ref, upstream_manifest, manifest_ref
+        )
         return manifest, tag
 
     def _rollback_created_blobs_and_quota(self, repo_ref, manifest, created_blobs):
@@ -510,7 +557,9 @@ class ProxyModel(OCIModel):
 
         # if we got here, the manifest is stale, so we both create a new manifest
         # entry in the db, and retarget the tag.
-        _, tag = create_manifest_fn(repo_ref, upstream_manifest, manifest_ref)
+        _, tag = self._create_manifest_handling_race(
+            create_manifest_fn, repo_ref, upstream_manifest, manifest_ref
+        )
         return tag, True
 
     def _create_manifest_and_retarget_tag(
@@ -640,9 +689,18 @@ class ProxyModel(OCIModel):
         Raises QuotaExceededException if there are not enough tags to prune.
         """
         self._check_image_upload_possible_or_prune(repository_ref, manifest)
-        with db_disallow_replica_use():
-            with db_transaction():
-                db_manifest = oci.manifest.create_manifest(repository_ref.id, manifest)
+
+        # when multiple requests come in for the same manifest, all threads will try to do it
+        # at the same time but only one will succeed. to stop it, we first check if the manifest
+        # is available and only if it's not, we try to insert it.
+        db_manifest = oci.manifest.lookup_manifest(
+            repository_ref.id, manifest.digest, allow_dead=True
+        )
+
+        if db_manifest is None:
+            with db_disallow_replica_use():
+                with db_transaction():
+                    db_manifest = oci.manifest.create_manifest(repository_ref.id, manifest)
 
         created_blobs = []  # Track ManifestBlob rows created in this attempt
         try:
@@ -665,18 +723,31 @@ class ProxyModel(OCIModel):
                         return wrapped_manifest, tag
 
                     manifests_to_connect = []
+                    children = []
                     for child in manifest.child_manifests(content_retriever=None):
                         m = oci.manifest.lookup_manifest(
                             repository_ref.id, child.digest, allow_hidden=True, allow_dead=True
                         )
                         if m is None:
                             m = oci.manifest.create_manifest(repository_ref.id, child)
-                        manifests_to_connect.append(m)
+                        children.append(m)
+
+                        # the manifest list might already have been created and its children linked
+                        # by a concurrent request, so only insert the links that are missing:
+                        if (
+                            not ManifestChild.select()
+                            .where(
+                                ManifestChild.manifest == db_manifest.id,
+                                ManifestChild.child_manifest == m.id,
+                            )
+                            .exists()
+                        ):
+                            manifests_to_connect.append(m)
 
                     oci.manifest.connect_manifests(
                         manifests_to_connect, db_manifest, repository_ref.id
                     )
-                    for child_manifest in manifests_to_connect:
+                    for child_manifest in children:
                         oci.tag.create_temporary_tag_if_necessary(child_manifest, expiration)
 
                     return wrapped_manifest, tag
@@ -689,16 +760,9 @@ class ProxyModel(OCIModel):
                 self._rollback_created_blobs_and_quota(repository_ref, db_manifest, created_blobs)
             raise
 
-    def get_repo_blob_by_digest(self, repository_ref, blob_digest, include_placements=False):
+    def _lookup_blob_by_digest(self, repository_ref, blob_digest):
         """
-        Returns the blob in the repository with the given digest.
-
-        If the blob is a placeholder, downloads it from the upstream registry.
-        Placeholder blobs are blobs that don't yet have a ImageStoragePlacement
-        associated with it.
-
-        Note that there may be multiple records in the same repository for the same blob digest, so
-        the return value of this function may change.
+        Fetches the ImageStorage row for a specified blob digest or None if the row doesn't exist
         """
         blob = self._get_shared_storage(blob_digest)
         if blob is None:
@@ -714,43 +778,72 @@ class ProxyModel(OCIModel):
                 )
             except ImageStorage.DoesNotExist:
                 return None
+        return blob
 
-        needs_download = False
+    def _needs_download(self, repository_ref, blob):
+        """
+        Returns true if a provided blob needs downloading, or false otherwise.
+        """
         try:
             placement = (
                 ImageStoragePlacement.select().where(ImageStoragePlacement.storage == blob).get()
             )
         except ImageStoragePlacement.DoesNotExist:
-            needs_download = True
+            return True
 
-        if not needs_download:
-            try:
-                layer_path = get_layer_path(blob)
-                location_name = get_image_location_for_id(placement.location_id).name
-                if not storage.exists([location_name], layer_path):
-                    logger.warning(
-                        "Blob %s has placements in DB but is missing from storage, re-fetching from upstream",
-                        blob_digest,
-                    )
-                    needs_download = True
-            except (IOError, OSError):
-                logger.exception(
-                    "Failed to verify blob %s existence in storage, re-fetching from upstream",
-                    blob_digest,
+        try:
+            layer_path = get_layer_path(blob)
+            location_name = get_image_location_for_id(placement.location_id).name
+            if not storage.exists([location_name], layer_path):
+                logger.warning(
+                    "Blob %s has placements in DB but is missing from storage, re-fetching from upstream",
+                    blob.content_checksum,
                 )
-                needs_download = True
+                return True
+        except (IOError, OSError):
+            logger.exception(
+                "Failed to verify blob %s existence in storage, re-fetching from upstream",
+                blob.content_checksum,
+            )
+            return True
 
-        if needs_download:
-            try:
-                self._download_blob(repository_ref, blob_digest)
-            except BlobDigestMismatchException:
-                raise UpstreamRegistryError("blob digest mismatch")
-            except BlobTooLargeException as e:
-                raise UpstreamRegistryError(f"blob too large, max allowed is {e.max_allowed}")
-            except BlobRangeMismatchException:
-                raise UpstreamRegistryError("range mismatch")
-            except BlobUploadException:
-                raise UpstreamRegistryError("invalid blob upload")
+        return False
+
+    def _queue_blob_for_download(self, repo_ref, blob_digest, available_after=5):
+        """
+        Enqueues the current blob for later download based on the available_after parameter
+        if streaming of blob fails.
+        """
+        username = self._user.username if self._user else None
+        try:
+            queue_id = proxy_cache_blob_queue.put(
+                [self._namespace_name, str(repo_ref.id), blob_digest],
+                json.dumps(
+                    {
+                        "digest": blob_digest,
+                        "repo_id": repo_ref.id,
+                        "username": username,
+                        "namespace": self._namespace_name,
+                    }
+                ),
+                available_after=available_after,
+            )
+        except Exception as e:
+            logger.error("Could not enqueue blob for download: %s", e)
+
+    def get_repo_blob_by_digest(self, repository_ref, blob_digest, include_placements=False):
+        """
+        Returns the blob in the repository with the given digest.
+
+        Returns None for missing blobs and placeholder blobs for the blobs to be streamed directly
+        from upstream. Callers should call get_streaming_proxy_blob if blob placement is missing.
+        """
+        blob = self._lookup_blob_by_digest(repository_ref, blob_digest)
+        if blob is None:
+            return None
+
+        if self._needs_download(repository_ref, blob):
+            return None
 
         return super().get_repo_blob_by_digest(repository_ref, blob_digest, include_placements)
 
@@ -851,18 +944,26 @@ class ProxyModel(OCIModel):
                 created_blobs.append((blob.id, blob.image_size))
 
             username = self._user.username if self._user else None
-            queue_id = proxy_cache_blob_queue.put(
-                [self._namespace_name, str(repo_id), str(layer.digest)],
-                json.dumps(
-                    {
-                        "digest": str(layer.digest),
-                        "repo_id": repo_id,
-                        "username": username,
-                        "namespace": self._namespace_name,
-                    }
-                ),
-                available_after=5,
-            )
+
+            # add the blobs to queue only if proxy blob cache worker is available
+            # and only if we already don't have a blob enqueued there
+            if features.PROXY_CACHE_BLOB_DOWNLOAD:
+                if not proxy_cache_blob_queue.alive(
+                    [self._namespace_name, str(repo_id), str(layer.digest)]
+                ):
+                    proxy_cache_blob_queue.put(
+                        [self._namespace_name, str(repo_id), str(layer.digest)],
+                        json.dumps(
+                            {
+                                "digest": str(layer.digest),
+                                "repo_id": repo_id,
+                                "username": username,
+                                "namespace": self._namespace_name,
+                            }
+                        ),
+                        # make job available immediately
+                        available_after=0,
+                    )
 
         return created_blobs
 
@@ -887,8 +988,12 @@ class ProxyModel(OCIModel):
             raw_manifest, content_type = self._proxy.get_manifest(
                 manifest_ref, ACCEPTED_MEDIA_TYPES
             )
+        except UpstreamAuthError:
+            raise
         except UpstreamRegistryError as e:
-            raise ManifestDoesNotExist(str(e))
+            if e.status_code == 404:
+                raise ManifestDoesNotExist(str(e))
+            raise
 
         upstream_repo_name = self._upstream_repo(repo)
         upstream_namespace = self._upstream_namespace(repo)
@@ -920,3 +1025,72 @@ class ProxyModel(OCIModel):
             return False
 
         return True
+
+    def get_upstream_blob_proxy_url(self, namespace, repo, digest, upstream_proxy):
+        """
+        Constructs an upstream blob URL address based on the namespace/repo and blob digest
+        and returns it to the caller.
+        """
+        # if feature is disabled, simply return
+        if upstream_proxy is None:
+            return None
+
+        # lookup repository
+        repo_ref = self.lookup_repository(namespace_name=namespace, repo_name=repo)
+        if repo_ref is None:
+            return None
+
+        # only redirect for known placeholder blobs
+        # if the blob legitimately doesn't exist, return None
+        blob = self._lookup_blob_by_digest(repo_ref, digest)
+        if blob is None:
+            return None
+
+        # check if the blob is already in download
+        if features.PROXY_CACHE_BLOB_DOWNLOAD:
+            if not proxy_cache_blob_queue.alive([namespace, str(repo_ref.id), digest]):
+                logger.debug(
+                    "Enqueueing blob %s for subsequent download via caching worker", digest
+                )
+                self._queue_blob_for_download(repo_ref, digest, available_after=0)
+            else:
+                logger.debug("Skipping enqueueing of blob %s, blob already in queue", digest)
+        else:
+            logger.debug("Skipping enqueueing of blob %s for caching, worker offline", digest)
+
+        # determine routing
+        if self._config.insecure:
+            scheme = "http"
+        else:
+            scheme = "https"
+
+        # determine which hostname we'll use
+        hostname = REGISTRY_URLS.get(
+            self._config.upstream_registry_hostname, self._config.upstream_registry_hostname
+        )
+
+        # determine upstream namespace/repository
+        target_ns = self._config.upstream_registry_namespace
+        upstream_full_repo = f"{target_ns}/{repo}" if (target_ns and target_ns != "") else repo
+        ns_parts = upstream_full_repo.split("/", 1)
+        url_namespace = ns_parts[0]
+        url_repo = ns_parts[1] if len(ns_parts) > 1 else ""
+
+        # construct URL
+        url = upstream_proxy.create_upstream_proxy_url(
+            scheme, hostname, namespace, url_namespace, url_repo, digest
+        )
+        return url
+
+    def get_proxy_blob_size(self, namespace, repository, digest):
+        """
+        Returns the proxied blob size directly from the ImageStorage table. Returns None
+        if the method is unsupported. Returns BlobUnknown() if the blob cannot be found.
+        """
+
+        repo = self.lookup_repository(namespace, repository)
+        if repo is None:
+            return None
+
+        blob = self._lookup_blob_by_digest(repo, digest)
+        return blob.image_size if blob is not None else None

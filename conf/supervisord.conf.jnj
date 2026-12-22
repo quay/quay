@@ -245,11 +245,24 @@ autostart = {{ config['dnsmasq']['autostart'] }}
 stdout_events_enabled = true
 stderr_events_enabled = true
 
+
+;;; Deliberately turn off pooling for the new worker because it is
+;;; not needed - validation requires a single cheap query
+[program:gunicorn-blobstream]
+environment=
+  PYTHONPATH=%(ENV_PYTHONPATH)s,
+  DB_CONNECTION_POOLING=false
+;;; Timeout of 120 seconds matches get_blob's own request timeout
+command=nice -n 10 gunicorn --timeout=120 -c %(ENV_QUAYCONF)s/gunicorn_blobstream.py blobstream:application
+autostart = {{ config['gunicorn-blobstream']['autostart'] }}
+stdout_events_enabled = true
+stderr_events_enabled = true
+
 [program:gunicorn-registry]
 environment=
   PYTHONPATH=%(ENV_PYTHONPATH)s,
   DB_CONNECTION_POOLING=%(ENV_DB_CONNECTION_POOLING_REGISTRY)s
-command=nice -n 10 gunicorn -c %(ENV_QUAYCONF)s/gunicorn_registry.py registry:application
+command=nice -n 10 gunicorn --timeout={{ gunicorn_registry_timeout|default(30) }} -c %(ENV_QUAYCONF)s/gunicorn_registry.py registry:application
 autostart = {{ config['gunicorn-registry']['autostart'] }}
 stdout_events_enabled = true
 stderr_events_enabled = true
@@ -272,7 +285,7 @@ environment=
 command={% if hotreload -%}
   gunicorn --timeout=600 -c %(ENV_QUAYCONF)s/gunicorn_web.py web:application
 {% else -%}
-  gunicorn -c %(ENV_QUAYCONF)s/gunicorn_web.py web:application
+  gunicorn --timeout={{ gunicorn_web_timeout|default(30) }} -c %(ENV_QUAYCONF)s/gunicorn_web.py web:application
 {% endif -%}
 autostart = {{ config['gunicorn-web']['autostart'] }}
 stdout_events_enabled = true

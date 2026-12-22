@@ -195,6 +195,7 @@ SECURITY_SCANNER_NOTIFY_ON_NEW_INDEX: FeatureNameValue
 EXTENDED_REPOSITORY_NAMES: FeatureNameValue
 
 QUOTA_MANAGEMENT: FeatureNameValue
+QUOTA_NOTIFICATIONS: FeatureNameValue
 EDIT_QUOTA: FeatureNameValue
 
 IMAGE_PULL_STATS: FeatureNameValue
@@ -208,6 +209,8 @@ PROXY_CACHE: FeatureNameValue
 PROXY_CACHE_BLOB_DOWNLOAD: FeatureNameValue
 
 RESTRICTED_USERS: FeatureNameValue
+
+SPAM_DETECTION: FeatureNameValue
 
 # Feature Flag: If set to true, enables reconciler for RH marketplace
 ENTITLEMENT_RECONCILIATION: FeatureNameValue
@@ -223,6 +226,7 @@ DEFAULT_NAMESPACE_AUTOPRUNE_POLICY: FeatureNameValue
 # Referrer APIO
 MANIFEST_SUBJECT_BACKFILL: FeatureNameValue
 REFERRERS_API: FeatureNameValue
+SHA512_DIGESTS: FeatureNameValue
 
 SUPERUSERS_FULL_ACCESS: FeatureNameValue
 ASSIGN_OAUTH_TOKEN: FeatureNameValue
@@ -236,3 +240,9 @@ OTEL_TRACING: FeatureNameValue
 
 # Feature Flag: If set to true, enables programmatic bootstrap token provisioning.
 PROGRAMMATIC_BOOTSTRAP: FeatureNameValue
+
+# Feature Flag: If set to true, enables scoped robot Management API tokens.
+ROBOT_API_TOKENS: FeatureNameValue
+
+# Feature Flag: If set to true, enables federated exchange for robot API tokens.
+ROBOT_API_TOKEN_EXCHANGE: FeatureNameValue

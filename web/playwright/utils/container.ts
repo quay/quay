@@ -3,13 +3,14 @@
  *
  * These helpers intentionally avoid podman/docker. OpenShift CI pods can
  * block user namespaces, which makes container runtimes fail even when the
- * binaries are installed. Skopeo, crane, oras, and regctl operate directly
- * against registries and work in restricted pods.
+ * binaries are installed. Skopeo, crane, oras, regctl, and cosign operate
+ * directly against registries and work in restricted pods.
  */
 
 import {execFile, execFileSync, spawn} from 'child_process';
+import {createHash, randomBytes} from 'crypto';
 import {mkdtempSync, rmSync, writeFileSync} from 'fs';
-import {mkdtemp, mkdir, rm, writeFile} from 'fs/promises';
+import {mkdtemp, mkdir, readFile, rm, writeFile} from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import {promisify} from 'util';
@@ -20,14 +21,34 @@ const execFileAsync = promisify(execFile);
 // Extract registry host from API_URL (e.g., 'localhost:8080')
 const REGISTRY_HOST = new URL(API_URL).host;
 
-const BUSYBOX_IMAGE =
-  'quay.io/prometheus/busybox@sha256:760c8f250221675f04a450d740b1a01310aa4d89ad0a16586b6b3fd2c077e978';
+// Unverified TLS for https registries, matching --tls-verify=false elsewhere.
+const REGCTL_TLS =
+  new URL(API_URL).protocol === 'https:' ? 'insecure' : 'disabled';
+
+const BUSYBOX_IMAGE = 'quay.io/prometheus/busybox:latest';
+
+/**
+ * Pinned UBI9 image (~77 MiB stored) used to cross quota notification thresholds
+ * reliably in e2e tests. Digest-pinned for reproducible blob sizes in CI.
+ */
+export const QUOTA_NOTIFICATION_SOURCE_IMAGE =
+  'registry.access.redhat.com/ubi9/ubi@sha256:25a147defd01e19674714f55d17538c8dbe55d8c305fa157ecc3f9c8977b05b6';
+
+/**
+ * Pinned UBI9 ubi-micro manifest list used for multi-arch pushes, covering
+ * schema-2 (not prettyjws) linux/amd64 and linux/arm64 children.
+ * registry.access.redhat.com is used, same as QUOTA_NOTIFICATION_SOURCE_IMAGE
+ * above, because it retains digests for consumers.
+ */
+const MULTIARCH_SOURCE_IMAGE =
+  'registry.access.redhat.com/ubi9/ubi-micro@sha256:7a0454cbd9bd847e8f6a63b6f0254a6efbeb6e0ed71a5d824a4f6cccbe626650';
 
 type ToolAvailability = {
   skopeo: boolean;
   crane: boolean;
   oras: boolean;
   regctl: boolean;
+  cosign: boolean;
 };
 
 let toolAvailabilityPromise: Promise<ToolAvailability> | null = null;
@@ -91,7 +112,7 @@ async function withRegctlConfig<T>(
   try {
     await execFileAsync(
       'regctl',
-      ['registry', 'set', REGISTRY_HOST, '--tls', 'disabled', '--skip-check'],
+      ['registry', 'set', REGISTRY_HOST, '--tls', REGCTL_TLS, '--skip-check'],
       {env},
     );
     await execFileWithInput(
@@ -133,11 +154,13 @@ async function detectRegistryTools(): Promise<ToolAvailability> {
       commandAvailable('crane', ['version']),
       commandAvailable('oras', ['version']),
       commandAvailable('regctl', ['version']),
-    ]).then(([skopeo, crane, oras, regctl]) => ({
+      commandAvailable('cosign', ['version']),
+    ]).then(([skopeo, crane, oras, regctl, cosign]) => ({
       skopeo,
       crane,
       oras,
       regctl,
+      cosign,
     }));
   }
   return toolAvailabilityPromise;
@@ -154,7 +177,8 @@ async function requireTool(tool: keyof ToolAvailability): Promise<void> {
  * Execute an async operation, retrying with fixed 1s delays on failure.
  *
  * Registry pushes can race with repository initialization, so push-like
- * helpers retry their registry operation a few times.
+ * helpers retry their registry operation a few times. Each failed attempt is
+ * logged so the final thrown error isn't the only one visible.
  */
 async function retryOperation(
   operation: () => Promise<void>,
@@ -167,6 +191,10 @@ async function retryOperation(
       return;
     } catch (err) {
       lastErr = err;
+      console.warn(
+        `retryOperation attempt ${i + 1}/${maxAttempts} failed:`,
+        err,
+      );
       await new Promise((r) => setTimeout(r, 1000));
     }
   }
@@ -254,20 +282,59 @@ export async function pushImage(
   username: string,
   password: string,
 ): Promise<void> {
-  const image = targetImage(namespace, repo, tag);
+  await pushImageFrom(BUSYBOX_IMAGE, namespace, repo, tag, username, password);
+}
+
+/**
+ * Copy an image from an external registry into Quay via skopeo.
+ *
+ * @param sourceImage - Registry reference (with or without `docker://` prefix)
+ */
+export async function pushImageFrom(
+  sourceImage: string,
+  namespace: string,
+  repo: string,
+  tag: string,
+  username: string,
+  password: string,
+): Promise<void> {
+  const dest = targetImage(namespace, repo, tag);
+  const source = sourceImage.startsWith('docker://')
+    ? sourceImage
+    : `docker://${sourceImage}`;
 
   await withRegistryAuthFile(username, password, (authFile) =>
     retryOperation(() =>
       skopeoCopy([
         '--override-os=linux',
         '--override-arch=amd64',
-        `docker://${BUSYBOX_IMAGE}`,
-        `docker://${image}`,
+        source,
+        `docker://${dest}`,
         '--dest-tls-verify=false',
         '--dest-authfile',
         authFile,
       ]),
     ),
+  );
+}
+
+/**
+ * Push the pinned UBI9 image used by quota-notification e2e tests.
+ */
+export async function pushQuotaNotificationImage(
+  namespace: string,
+  repo: string,
+  tag: string,
+  username: string,
+  password: string,
+): Promise<void> {
+  await pushImageFrom(
+    QUOTA_NOTIFICATION_SOURCE_IMAGE,
+    namespace,
+    repo,
+    tag,
+    username,
+    password,
   );
 }
 
@@ -282,6 +349,29 @@ export async function pushUniqueImage(
   username: string,
   password: string,
 ): Promise<void> {
+  await pushUniqueImageWithLayerBytes(
+    namespace,
+    repo,
+    tag,
+    username,
+    password,
+    64,
+  );
+}
+
+/**
+ * Push an image with a unique, incompressible layer of at least `layerBytes`.
+ * Quota checks during blob upload use stored bytes; random content avoids
+ * gzip collapsing the layer to a negligible size.
+ */
+export async function pushUniqueImageWithLayerBytes(
+  namespace: string,
+  repo: string,
+  tag: string,
+  username: string,
+  password: string,
+  layerBytes: number,
+): Promise<void> {
   await requireTool('crane');
 
   const image = targetImage(namespace, repo, tag);
@@ -294,8 +384,16 @@ export async function pushUniqueImage(
   try {
     await mkdir(rootDir);
     await mkdir(authDir);
+    await writeFile(path.join(rootDir, 'quota-fill'), randomBytes(layerBytes));
     await writeFile(path.join(rootDir, 'unique'), `${uniqueId}\n`);
-    await execFileAsync('tar', ['-C', rootDir, '-cf', layerTar, 'unique']);
+    await execFileAsync('tar', [
+      '-C',
+      rootDir,
+      '-cf',
+      layerTar,
+      'quota-fill',
+      'unique',
+    ]);
 
     await craneLogin(REGISTRY_HOST, username, password, authDir);
 
@@ -333,6 +431,12 @@ export async function pullImage(
         `docker://${image}`,
         `oci:${tmpDir}:${tag}`,
         '--src-tls-verify=false',
+        // The oci: transport cannot store signatures, and skopeo's manifest-list
+        // copy path attempts a signature copy even when none exist, failing with
+        // "Pushing signatures for OCI images is not supported". Our test images
+        // never carry real signatures, so stripping them on pull is a no-op for
+        // single-arch and unblocks multi-arch (manifest list) pulls.
+        '--remove-signatures',
         '--src-authfile',
         authFile,
       ]),
@@ -383,7 +487,7 @@ export async function pushMultiArchImage(
     retryOperation(() =>
       skopeoCopy([
         '--all',
-        `docker://${BUSYBOX_IMAGE}`,
+        `docker://${MULTIARCH_SOURCE_IMAGE}`,
         `docker://${image}`,
         '--dest-tls-verify=false',
         '--dest-authfile',
@@ -428,11 +532,63 @@ export function orasAttach(
         authFile,
         `--artifact-type=${artifactType}`,
         `--annotation=${annotation}`,
+        '--disable-path-validation',
         filePath,
       ],
       {stdio: 'pipe', timeout: 60_000},
     ),
   );
+}
+
+/**
+ * Discover the OCI referrers attached to a manifest using oras, returning the
+ * `artifactType` of every referrer found.
+ *
+ * Walks the `oras discover --format json` output defensively so it tolerates
+ * oras output-shape differences across versions.
+ *
+ * @returns Array of artifactType strings for the referrers of the given ref
+ */
+export async function orasDiscover(
+  namespace: string,
+  repo: string,
+  tag: string,
+  username: string,
+  password: string,
+): Promise<string[]> {
+  await requireTool('oras');
+
+  const ref = targetImage(namespace, repo, tag);
+  const {stdout} = await withRegistryAuthFile(username, password, (authFile) =>
+    execFileAsync('oras', [
+      'discover',
+      ref,
+      '--format',
+      'json',
+      '--insecure',
+      '--registry-config',
+      authFile,
+    ]),
+  );
+
+  const artifactTypes: string[] = [];
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (node && typeof node === 'object') {
+      for (const [key, value] of Object.entries(node)) {
+        if (key === 'artifactType' && typeof value === 'string') {
+          artifactTypes.push(value);
+        } else {
+          walk(value);
+        }
+      }
+    }
+  };
+  walk(JSON.parse(stdout));
+  return artifactTypes;
 }
 
 /**
@@ -473,11 +629,87 @@ export async function pushOCIImage(
 }
 
 /**
+ * Sign an image digest with Cosign v3 using an ephemeral self-managed key pair.
+ *
+ * Keys are created with `cosign generate-key-pair` (see
+ * https://docs.sigstore.dev/cosign/key_management/signing_with_self-managed_keys/).
+ * Uses Cosign's new-bundle format so the signature is stored as an
+ * OCI 1.1 referrer (no classic sha256-<hex>.sig tag). Signing is offline
+ * (--use-signing-config=false --tlog-upload=false) so Rekor/TUF are not required.
+ */
+export async function cosignSignWithKey(
+  namespace: string,
+  repo: string,
+  digest: string,
+  username: string,
+  password: string,
+): Promise<void> {
+  await requireTool('cosign');
+
+  const imageRef = `${REGISTRY_HOST}/${namespace}/${repo}@${digest}`;
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'quay-cosign-'));
+  const keyPrefix = path.join(tmpDir, 'cosign');
+  const keyPath = `${keyPrefix}.key`;
+  const dockerConfigDir = path.join(tmpDir, 'docker');
+
+  try {
+    await mkdir(dockerConfigDir);
+    await writeFile(
+      path.join(dockerConfigDir, 'config.json'),
+      registryAuthConfig(username, password),
+      {mode: 0o600},
+    );
+
+    const cosignEnv = {
+      ...process.env,
+      // Empty password keeps generate-key-pair non-interactive without a
+      // committed secret. These keys exist only for this test run.
+      COSIGN_PASSWORD: '',
+      DOCKER_CONFIG: dockerConfigDir,
+    };
+
+    await execFileAsync(
+      'cosign',
+      ['generate-key-pair', `--output-key-prefix=${keyPrefix}`],
+      {env: cosignEnv},
+    );
+
+    await retryOperation(() =>
+      execFileAsync(
+        'cosign',
+        [
+          'sign',
+          '--yes',
+          '--key',
+          keyPath,
+          '--new-bundle-format=true',
+          '--use-signing-config=false',
+          '--tlog-upload=false',
+          '--allow-insecure-registry',
+          imageRef,
+        ],
+        {env: cosignEnv},
+      ).then(() => undefined),
+    );
+  } finally {
+    await rm(tmpDir, {recursive: true, force: true});
+  }
+}
+
+/**
  * Check if oras CLI is available on the system.
  */
 export async function isOrasAvailable(): Promise<boolean> {
   const tools = await detectRegistryTools();
   return tools.oras;
+}
+
+/**
+ * Check if cosign CLI is available on the system.
+ */
+export async function isCosignAvailable(): Promise<boolean> {
+  const tools = await detectRegistryTools();
+  return tools.cosign;
 }
 
 /**
@@ -502,6 +734,13 @@ export async function isCraneAvailable(): Promise<boolean> {
 export async function isRegctlAvailable(): Promise<boolean> {
   const tools = await detectRegistryTools();
   return tools.regctl;
+}
+
+/**
+ * Check if helm CLI is available on the system.
+ */
+export async function isHelmAvailable(): Promise<boolean> {
+  return commandAvailable('helm', ['version']);
 }
 
 /**
@@ -550,4 +789,128 @@ export async function regctlListTags(
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
+}
+
+/**
+ * Log helm in to the registry, then run operation in a temporary directory
+ * that is removed afterwards.
+ */
+async function withHelmRegistry<T>(
+  username: string,
+  password: string,
+  operation: (registryConfig: string, workDir: string) => Promise<T>,
+): Promise<T> {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'quay-helm-'));
+  // A per-invocation registry config keeps parallel Playwright workers from
+  // racing on the shared ~/.config/helm/registry/config.json, which corrupts
+  // the stored credentials.
+  const registryConfig = path.join(workDir, 'registry-config.json');
+
+  try {
+    await retryOperation(() =>
+      execFileWithInput(
+        'helm',
+        [
+          'registry',
+          'login',
+          REGISTRY_HOST,
+          '-u',
+          username,
+          '--password-stdin',
+          '--insecure',
+          '--registry-config',
+          registryConfig,
+        ],
+        password,
+      ),
+    );
+    return await operation(registryConfig, workDir);
+  } finally {
+    await rm(workDir, {recursive: true, force: true});
+  }
+}
+
+async function sha256File(file: string): Promise<string> {
+  return createHash('sha256')
+    .update(await readFile(file))
+    .digest('hex');
+}
+
+/**
+ * Package a minimal Helm chart named repo and push it with `helm push`, which
+ * stores it as namespace/repo:version.
+ *
+ * @returns sha256 hex digest of the pushed chart .tgz
+ */
+export async function pushHelmChart(
+  namespace: string,
+  repo: string,
+  version: string,
+  username: string,
+  password: string,
+): Promise<string> {
+  return withHelmRegistry(
+    username,
+    password,
+    async (registryConfig, workDir) => {
+      const chartDir = path.join(workDir, repo);
+      await mkdir(chartDir);
+      await writeFile(
+        path.join(chartDir, 'Chart.yaml'),
+        `apiVersion: v2\nname: ${repo}\ndescription: Test Helm chart for ${repo}\ntype: application\nversion: ${version}\n`,
+      );
+      await writeFile(path.join(chartDir, 'values.yaml'), 'replicaCount: 1\n');
+      await execFileAsync('helm', [
+        'package',
+        chartDir,
+        '--destination',
+        workDir,
+      ]);
+
+      const chart = path.join(workDir, `${repo}-${version}.tgz`);
+      await retryOperation(async () => {
+        await execFileAsync('helm', [
+          'push',
+          chart,
+          `oci://${REGISTRY_HOST}/${namespace}`,
+          '--plain-http',
+          '--registry-config',
+          registryConfig,
+        ]);
+      });
+      return sha256File(chart);
+    },
+  );
+}
+
+/**
+ * Pull namespace/repo:version with `helm pull`.
+ *
+ * @returns sha256 hex digest of the pulled chart .tgz
+ */
+export async function pullHelmChart(
+  namespace: string,
+  repo: string,
+  version: string,
+  username: string,
+  password: string,
+): Promise<string> {
+  return withHelmRegistry(
+    username,
+    password,
+    async (registryConfig, workDir) => {
+      await execFileAsync('helm', [
+        'pull',
+        `oci://${REGISTRY_HOST}/${namespace}/${repo}`,
+        '--version',
+        version,
+        '--plain-http',
+        '--destination',
+        workDir,
+        '--registry-config',
+        registryConfig,
+      ]);
+      return sha256File(path.join(workDir, `${repo}-${version}.tgz`));
+    },
+  );
 }

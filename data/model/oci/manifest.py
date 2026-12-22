@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 from collections import namedtuple
@@ -10,9 +11,12 @@ from peewee import IntegrityError
 import features
 from data.database import (
     ExternalNotificationEvent,
+    IndexerVersion,
+    IndexStatus,
     Manifest,
     ManifestBlob,
     ManifestChild,
+    ManifestSecurityStatus,
     Repository,
     RepositoryNotification,
     Tag,
@@ -34,6 +38,7 @@ from image.docker.schema1 import ManifestException
 from image.docker.schema2 import EMPTY_LAYER_BLOB_DIGEST, EMPTY_LAYER_BYTES
 from image.docker.schema2.list import MalformedSchema2ManifestList
 from image.shared.interfaces import ManifestInterface, ManifestListInterface
+from image.shared.schemautil import non_string_value_keys
 from util.validation import is_json
 
 TEMP_TAG_EXPIRATION_SEC = 300  # 5 minutes
@@ -61,6 +66,84 @@ def is_manifest_present(manifest) -> bool:
 
 
 CreatedManifest = namedtuple("CreatedManifest", ["manifest", "newly_created", "labels_to_apply"])
+
+# Cosign / Sigstore signature artifact types stored as OCI referrers (cosign v3+).
+COSIGN_SIGNATURE_ARTIFACT_TYPES = frozenset(
+    {
+        "application/vnd.dev.sigstore.bundle.v0.3+json",
+        "application/vnd.dev.sigstore.bundle.v0.2+json",
+        "application/vnd.dev.sigstore.bundle.v0.1+json",
+        "application/vnd.dev.sigstore.bundle+json",
+        "application/vnd.dev.cosign.simplesigning.v1+json",
+    }
+)
+COSIGN_SIMPLESIGNING_ARTIFACT_TYPE = "application/vnd.dev.cosign.simplesigning.v1+json"
+SIGSTORE_BUNDLE_PREDICATE_TYPE_ANNOTATION = "dev.sigstore.bundle.predicateType"
+SIGSTORE_BUNDLE_CONTENT_ANNOTATION = "dev.sigstore.bundle.content"
+SIGSTORE_BUNDLE_CONTENT_DSSE_ENVELOPE = "dsse-envelope"
+SIGSTORE_BUNDLE_CONTENT_MESSAGE_SIGNATURE = "message-signature"
+# Cosign v3.0.x ``cosign sign --new-bundle-format`` writes a DSSE-wrapped
+# in-toto statement with this predicate, not content=message-signature.
+COSIGN_SIGN_PREDICATE_TYPE = "https://sigstore.dev/cosign/sign/v1"
+
+CosignSignature = namedtuple(
+    "CosignSignature",
+    ["manifest_digest", "artifact_type", "tag_name"],
+)
+
+
+def _is_cosign_signature_artifact_type(artifact_type):
+    if not artifact_type:
+        return False
+    if artifact_type in COSIGN_SIGNATURE_ARTIFACT_TYPES:
+        return True
+    # Forward-compatible with newer sigstore bundle media types.
+    return artifact_type.startswith("application/vnd.dev.sigstore.bundle")
+
+
+def _manifest_annotations(manifest_bytes):
+    if not manifest_bytes:
+        return {}
+    try:
+        parsed = json.loads(manifest_bytes)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    annotations = parsed.get("annotations") or {}
+    if not isinstance(annotations, dict):
+        return {}
+    return annotations
+
+
+def _referrer_is_image_signature(artifact_type, manifest_bytes):
+    """
+    True when a Cosign/Sigstore referrer is an image signature, not an attestation.
+
+    Cosign v3 uses the same Sigstore bundle artifact type for ``cosign sign`` and
+    ``cosign attest``. Distinguish using bundle annotations:
+
+    - ``content=message-signature``: image signature (BUNDLE_SPEC)
+    - ``predicateType=https://sigstore.dev/cosign/sign/v1``: Cosign 3.0.x
+      ``cosign sign`` (DSSE-wrapped sign statement)
+    - other ``predicateType`` / ``content=dsse-envelope``: attestations
+    """
+    if artifact_type == COSIGN_SIMPLESIGNING_ARTIFACT_TYPE:
+        return True
+    if not _is_cosign_signature_artifact_type(artifact_type):
+        return False
+
+    annotations = _manifest_annotations(manifest_bytes)
+    predicate_type = annotations.get(SIGSTORE_BUNDLE_PREDICATE_TYPE_ANNOTATION)
+    content = annotations.get(SIGSTORE_BUNDLE_CONTENT_ANNOTATION)
+
+    if predicate_type == COSIGN_SIGN_PREDICATE_TYPE:
+        return True
+    if content == SIGSTORE_BUNDLE_CONTENT_MESSAGE_SIGNATURE:
+        return True
+    if predicate_type or content == SIGSTORE_BUNDLE_CONTENT_DSSE_ENVELOPE:
+        return False
+    return True
 
 
 class CreateManifestException(Exception):
@@ -171,6 +254,90 @@ def lookup_manifest_referrers(repository_id, manifest_digest, artifact_type=None
     return query
 
 
+def lookup_cosign_signatures_for_digests(repository_id, digests):
+    """
+    Batch-lookup Cosign signatures for the given image manifest digests.
+
+    Returns a dict mapping each signed image digest to a CosignSignature.
+
+    Covers:
+      - Cosign v3+: OCI referrers where Manifest.subject matches the digest and
+        artifact_type is a known Sigstore/Cosign signature type (no visible .sig tag).
+      - Cosign v2 tag schema: alive tags named ``sha256-<hex>.sig``.
+
+    Digests with no matching signature are omitted from the result. When multiple
+    signature artifacts exist for one digest, the first found is returned (referrers
+    take precedence over classic .sig tags).
+    """
+    if not digests:
+        return {}
+
+    digests = list({digest for digest in digests if digest})
+    if not digests:
+        return {}
+
+    result = {}
+
+    # Cosign v3+ / OCI 1.1 referrers (subject-based, typically hidden $temp-* tags).
+    referrers = Manifest.select(
+        Manifest.digest,
+        Manifest.subject,
+        Manifest.artifact_type,
+        Manifest.manifest_bytes,
+    ).where(
+        Manifest.repository == repository_id,
+        Manifest.subject << digests,
+    )
+
+    for referrer in referrers:
+        if not _referrer_is_image_signature(referrer.artifact_type, referrer.manifest_bytes):
+            continue
+        if referrer.subject in result:
+            continue
+        result[referrer.subject] = CosignSignature(
+            manifest_digest=referrer.digest,
+            artifact_type=referrer.artifact_type,
+            tag_name=None,
+        )
+
+    # Cosign v2 classic tag schema: sha256-<hex>.sig
+    missing = [digest for digest in digests if digest not in result]
+    if not missing:
+        return result
+
+    sig_tag_name_to_digest = {}
+    for digest in missing:
+        if not digest.startswith("sha256:"):
+            continue
+        hex_digest = digest.split(":", 1)[1]
+        sig_tag_name_to_digest["sha256-%s.sig" % hex_digest] = digest
+
+    if not sig_tag_name_to_digest:
+        return result
+
+    query = (
+        Tag.select(Tag, Manifest)
+        .join(Manifest)
+        .where(
+            Tag.repository == repository_id,
+            Tag.name << list(sig_tag_name_to_digest.keys()),
+        )
+    )
+    query = filter_to_alive_tags(query)
+
+    for tag in query:
+        subject_digest = sig_tag_name_to_digest.get(tag.name)
+        if subject_digest is None or subject_digest in result:
+            continue
+        result[subject_digest] = CosignSignature(
+            manifest_digest=tag.manifest.digest,
+            artifact_type=tag.manifest.artifact_type,
+            tag_name=tag.name,
+        )
+
+    return result
+
+
 @overload
 def create_manifest(
     repository_id: int,
@@ -232,10 +399,22 @@ def connect_manifests(manifests: list[Manifest], parent: Manifest, repository_id
     Connects manifests to a manifest list.
     Raises a _ManifestAlreadyExists if any of the manifest children already exist.
     """
-    children = [
-        dict(manifest=parent, child_manifest=manifest, repository=repository_id)
-        for manifest in manifests
-    ]
+
+    # proxy code will send us a raw list of children, if we have multiple identical entries in the list,
+    # the insert will fail with a unique constraint violation.
+    # we need to make sure that duplicates are removed from the list
+
+    children = []
+    deduped_list = set()
+    for manifest in manifests:
+        if manifest.id not in deduped_list:
+            deduped_list.add(manifest.id)
+            children.append(
+                dict(manifest=parent, child_manifest=manifest, repository=repository_id)
+            )
+    if not children:
+        return
+
     try:
         ManifestChild.insert_many(children).execute()
     except IntegrityError as e:
@@ -246,7 +425,7 @@ def is_child_manifest(manifest_id: int):
     return ManifestChild.select().where(ManifestChild.child_manifest == manifest_id).exists()
 
 
-def connect_blobs(manifest: ManifestInterface, blob_ids: set[int], repository_id: int):
+def connect_blobs(manifest: Manifest, blob_ids: set[int], repository_id: int):
     manifest_blobs = [
         dict(manifest=manifest, repository=repository_id, blob=blob_id) for blob_id in blob_ids
     ]
@@ -317,6 +496,29 @@ def _create_manifest(
 
         return None
 
+    # read the manifest's labels before anything is written: a failure here must reject the manifest
+    # rather than leave it stored without its labels.
+    try:
+        manifest_labels = manifest_interface_instance.get_manifest_labels(retriever)
+    except ManifestException as ex:
+        logger.exception(
+            "Could not load labels for manifest `%s`",
+            manifest_interface_instance.digest,
+        )
+        if raise_on_error:
+            raise CreateManifestException(str(ex))
+
+        return None
+
+    non_string_keys = non_string_value_keys(manifest_labels)
+
+    if non_string_keys:
+        msg = f"label values must be strings: {', '.join(non_string_keys)}"
+        if raise_on_error:
+            raise CreateManifestException(msg)
+
+        return None
+
     # Load, parse and get/create the child manifests, if any.
     child_manifest_refs = manifest_interface_instance.child_manifests(retriever)
     child_manifest_rows = {}
@@ -346,9 +548,21 @@ def _create_manifest(
             if child_manifest is None:
                 continue
 
-            # Retrieve its labels.
-            labels = child_manifest.get_manifest_labels(retriever)
-            if labels is None and isinstance(child_manifest, ManifestInterface):
+            # Retrieve its labels. A child that is already stored but cannot be parsed (it was written
+            # before manifests were validated ahead of the commit) must not block the push;
+            # a new child is validated when it's created below.
+            try:
+                labels = child_manifest.get_manifest_labels(retriever)
+            except ManifestException as me:
+                logger.warning(
+                    "Could not load labels for child manifest `%s` of `%s`; ignoring: `%s`",
+                    child_manifest.digest,
+                    manifest_interface_instance.digest,
+                    me,
+                )
+                labels = {}
+
+            if labels is None and not isinstance(child_manifest, ManifestListInterface):
                 if raise_on_error:
                     raise CreateManifestException("Unable to retrieve manifest labels")
 
@@ -367,7 +581,7 @@ def _create_manifest(
                 return None
 
             child_manifest_rows[child_manifest_info.manifest.digest] = child_manifest_info.manifest
-            child_manifest_label_dicts.append(labels)
+            child_manifest_label_dicts.append(labels or {})
 
     # Build the map from required blob digests to the blob objects.
     blob_map = _build_blob_map(
@@ -410,6 +624,16 @@ def _create_manifest(
             if child_manifest_rows:
                 connect_manifests(child_manifest_rows.values(), manifest, repository_id)
 
+            ManifestSecurityStatus.create(
+                manifest=manifest.id,
+                repository=repository_id,
+                index_status=IndexStatus.PENDING,
+                indexer_hash="",
+                indexer_version=IndexerVersion.V4,
+                error_json={},
+                metadata_json={},
+            )
+
             # If this manifest is being created not for immediate tagging, add a temporary tag to the
             # manifest to ensure it isn't being GCed. If the manifest *is* for tagging, then since we're
             # creating a new one here, it cannot be GCed (since it isn't referenced by anything yet), so
@@ -425,9 +649,8 @@ def _create_manifest(
         # Define the labels for the manifest (if any).
         # TODO: Once the old data model is gone, turn this into a batch operation and make the label
         # application to the manifest occur under the transaction.
-        labels = manifest_interface_instance.get_manifest_labels(retriever)
-        if labels:
-            for key, value in labels.items():
+        if manifest_labels:
+            for key, value in manifest_labels.items():
                 # NOTE: There can technically be empty label keys via Dockerfile's. We ignore any
                 # such `labels`, as they don't really mean anything.
                 if not key:
@@ -440,7 +663,7 @@ def _create_manifest(
         # on the manifest or its resulting tags). We only return those labels either defined on
         # the manifest or shared amongst all the child manifests. We intersect amongst all child manifests
         # to ensure that any action performed is defined in all manifests.
-        labels_to_apply = labels or {}
+        labels_to_apply = manifest_labels or {}
         if child_manifest_label_dicts:
             labels_to_apply = child_manifest_label_dicts[0].items()
             for child_manifest_label_dict in child_manifest_label_dicts[1:]:

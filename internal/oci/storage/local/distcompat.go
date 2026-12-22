@@ -1,7 +1,6 @@
 package local
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +28,15 @@ type DistDriver struct {
 // NewDistDriver creates a DistDriver that routes distribution storage calls.
 func NewDistDriver(blobs oci.BlobStore, meta oci.MetadataStore) *DistDriver {
 	return &DistDriver{blobs: blobs, meta: meta}
+}
+
+// Close releases resources owned by the blob backend. The metadata store is
+// owned by the caller and is intentionally not closed here.
+func (d *DistDriver) Close() error {
+	if closer, ok := d.blobs.(io.Closer); ok {
+		return closer.Close()
+	}
+	return nil
 }
 
 // Name returns the driver identifier registered with distribution's factory.
@@ -66,20 +74,9 @@ func (d *DistDriver) getBlobContent(ctx context.Context, path string) ([]byte, e
 	}
 	data, err := d.blobs.GetContent(ctx, dgst)
 	if errors.Is(err, storage.ErrNotExist) {
-		return d.getManifestBlobContent(ctx, path, dgst)
-	}
-	return data, err
-}
-
-func (d *DistDriver) getManifestBlobContent(ctx context.Context, path string, dgst digest.Digest) ([]byte, error) {
-	data, err := d.meta.GetManifestContent(ctx, dgst)
-	if err == nil {
-		return data, nil
-	}
-	if errors.Is(err, oci.ErrNotExist) {
 		return nil, storagedriver.PathNotFoundError{Path: path}
 	}
-	return nil, err
+	return data, err
 }
 
 func (d *DistDriver) getMetadataContent(ctx context.Context, path string) ([]byte, error) {
@@ -89,7 +86,10 @@ func (d *DistDriver) getMetadataContent(ctx context.Context, path string) ([]byt
 	}
 	repoID, err := d.meta.GetRepositoryID(ctx, repoNameFromString(repo))
 	if err != nil {
-		return nil, storagedriver.PathNotFoundError{Path: path}
+		if errors.Is(err, oci.ErrNotExist) {
+			return nil, storagedriver.PathNotFoundError{Path: path}
+		}
+		return nil, err
 	}
 	dgst, err := d.resolveLink(ctx, repoID, path)
 	if err != nil {
@@ -107,7 +107,7 @@ func (d *DistDriver) resolveLink(ctx context.Context, repoID int64, path string)
 		if err != nil {
 			return "", err
 		}
-		return d.meta.GetManifestDigest(ctx, repoID, dgst)
+		return d.resolveManifestRevision(ctx, repoID, dgst)
 	}
 	if strings.Contains(path, "/_layers/") && strings.HasSuffix(path, "/link") {
 		return d.resolveLayerLink(ctx, repoID, path)
@@ -120,6 +120,18 @@ func (d *DistDriver) resolveLink(ctx context.Context, repoID int64, path string)
 		return d.meta.GetManifestDigest(ctx, repoID, dgst)
 	}
 	return "", fmt.Errorf("unknown metadata path")
+}
+
+// resolveManifestRevision checks if a manifest exists in the SQLite database. Returns an error if the manifest is not found.
+func (d *DistDriver) resolveManifestRevision(ctx context.Context, repoID int64, dgst digest.Digest) (digest.Digest, error) {
+	result, err := d.meta.GetManifestDigest(ctx, repoID, dgst)
+	if err == nil {
+		return result, nil
+	}
+	if !errors.Is(err, oci.ErrNotExist) {
+		return "", err
+	}
+	return "", fmt.Errorf("manifest revision not found: %s", dgst)
 }
 
 // resolveLayerLink checks if a blob is linked to the repo via manifestblob or
@@ -188,23 +200,9 @@ func (d *DistDriver) readerBlob(ctx context.Context, path string, offset int64) 
 	}
 	rc, err := d.blobs.Reader(ctx, dgst, offset)
 	if errors.Is(err, storage.ErrNotExist) {
-		return d.readerManifestBlob(ctx, path, dgst, offset)
+		return nil, storagedriver.PathNotFoundError{Path: path}
 	}
 	return rc, err
-}
-
-func (d *DistDriver) readerManifestBlob(ctx context.Context, path string, dgst digest.Digest, offset int64) (io.ReadCloser, error) {
-	data, err := d.getManifestBlobContent(ctx, path, dgst)
-	if err != nil {
-		return nil, err
-	}
-	if offset < 0 {
-		return nil, fmt.Errorf("negative offset %d", offset)
-	}
-	if offset > int64(len(data)) {
-		return nil, fmt.Errorf("offset %d beyond manifest content size %d", offset, len(data))
-	}
-	return io.NopCloser(bytes.NewReader(data[offset:])), nil
 }
 
 // Writer returns a FileWriter for upload data. Distribution uses this
@@ -288,13 +286,7 @@ func (d *DistDriver) statBlob(ctx context.Context, path string) (storagedriver.F
 	}
 	info, err := d.blobs.Stat(ctx, dgst)
 	if errors.Is(err, storage.ErrNotExist) {
-		data, err := d.getManifestBlobContent(ctx, path, dgst)
-		if err != nil {
-			return nil, err
-		}
-		return storagedriver.FileInfoInternal{FileInfoFields: storagedriver.FileInfoFields{
-			Path: path, Size: int64(len(data)), IsDir: false,
-		}}, nil
+		return nil, storagedriver.PathNotFoundError{Path: path}
 	}
 	if err != nil {
 		return nil, err
@@ -308,10 +300,18 @@ func (d *DistDriver) statBlob(ctx context.Context, path string) (storagedriver.F
 // It handles link files (tags, layers, manifest revisions), repo directories,
 // namespace directories, and the _manifests sentinel directory.
 func (d *DistDriver) statMetadata(ctx context.Context, path string) (storagedriver.FileInfo, error) {
-	if content, err := d.getMetadataContent(ctx, path); err == nil {
+	content, err := d.getMetadataContent(ctx, path)
+	if err == nil {
 		return storagedriver.FileInfoInternal{FileInfoFields: storagedriver.FileInfoFields{
 			Path: path, Size: int64(len(content)), IsDir: false,
 		}}, nil
+	}
+	// Only fall through to virtual-dir check when the path genuinely doesn't
+	// exist. Backend errors (DB timeouts, network failures) must propagate so
+	// callers can distinguish "missing" from "broken".
+	var pnf storagedriver.PathNotFoundError
+	if !errors.As(err, &pnf) {
+		return nil, err
 	}
 
 	// Virtual directories for Walk tree traversal: _manifests, repo dirs,
@@ -326,18 +326,36 @@ func (d *DistDriver) statMetadata(ctx context.Context, path string) (storagedriv
 
 // isVirtualDir returns true if the path represents a directory in the
 // virtual filesystem tree that distribution's Walk expects. This includes
-// the repositories root, namespace prefixes, repository dirs, and the
-// _manifests sentinel within each repo.
+// the repositories root, namespace prefixes, repository dirs, the
+// _manifests sentinel within each repo, and individual tag directories.
 func (d *DistDriver) isVirtualDir(ctx context.Context, path string) bool {
 	if strings.HasSuffix(path, "/repositories") || strings.HasSuffix(path, "/repositories/") {
 		return true
 	}
 
-	// _manifests or _manifests/tags under a known repo
 	repo := repoFromPath(path)
+
+	// _manifests or _manifests/tags under a known repo
 	if repo != "" && (strings.HasSuffix(path, "/_manifests") || strings.HasSuffix(path, "/_manifests/tags")) {
 		_, err := d.meta.GetRepositoryID(ctx, repoNameFromString(repo))
 		return err == nil
+	}
+
+	// Individual tag directory (_manifests/tags/<tag>). distribution's
+	// tagStore.List (added in distribution v3.1.x) Walks the tags root and
+	// Stats each child to decide whether it's a leaf; a tag "file" is really
+	// a directory containing current/link and index/ entries, so it must be
+	// reported as a directory here or Walk silently drops every tag as a
+	// "path removed mid-walk".
+	if repo != "" {
+		if tag, ok := tagDirName(path); ok {
+			repoID, err := d.meta.GetRepositoryID(ctx, repoNameFromString(repo))
+			if err != nil {
+				return false
+			}
+			_, err = d.meta.GetTagDigest(ctx, repoID, tag)
+			return err == nil
+		}
 	}
 
 	// The path after /repositories/ might be a complete repo name or just
@@ -390,7 +408,10 @@ func (d *DistDriver) listTags(ctx context.Context, path string) ([]string, error
 	name := repoNameFromString(repo)
 	repoID, err := d.meta.GetRepositoryID(ctx, name)
 	if err != nil {
-		return nil, storagedriver.PathNotFoundError{Path: path}
+		if errors.Is(err, oci.ErrNotExist) {
+			return nil, storagedriver.PathNotFoundError{Path: path}
+		}
+		return nil, err
 	}
 	tags, err := d.meta.ListTags(ctx, repoID)
 	if err != nil {
@@ -550,7 +571,10 @@ func (d *DistDriver) deleteLayerLink(ctx context.Context, path string) error {
 	}
 	repoID, err := d.meta.GetRepositoryID(ctx, repoNameFromString(repo))
 	if err != nil {
-		return storagedriver.PathNotFoundError{Path: path}
+		if errors.Is(err, oci.ErrNotExist) {
+			return storagedriver.PathNotFoundError{Path: path}
+		}
+		return err
 	}
 	dgst, err := digestFromLinkPath(path, "/_layers/")
 	if err != nil {
@@ -598,6 +622,23 @@ func tagFromPath(path string) string {
 		return remainder[:slash]
 	}
 	return remainder
+}
+
+// tagDirName returns the tag name and true if path is exactly a tag
+// directory (".../_manifests/tags/<tag>"), as opposed to the root tags
+// listing directory or a link file beneath a tag
+// (".../tags/<tag>/current/link", ".../tags/<tag>/index/...").
+func tagDirName(path string) (string, bool) {
+	const marker = "/_manifests/tags/"
+	idx := strings.Index(path, marker)
+	if idx < 0 {
+		return "", false
+	}
+	remainder := path[idx+len(marker):]
+	if remainder == "" || strings.Contains(remainder, "/") {
+		return "", false
+	}
+	return remainder, true
 }
 
 // digestFromLinkPath extracts a digest from a link path after a known segment.

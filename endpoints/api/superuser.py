@@ -52,6 +52,7 @@ from endpoints.api import (
 )
 from endpoints.api.build import get_logs_or_log_url
 from endpoints.api.logs import _validate_logs_arguments
+from endpoints.api.mirrorhealth import _CACHE_CONTROL_NO_STORE, get_mirror_health_data
 from endpoints.api.namespacequota import get_quota, limit_view, quota_view
 from endpoints.api.superuser_models_pre_oci import (
     InvalidRepositoryBuildException,
@@ -59,9 +60,10 @@ from endpoints.api.superuser_models_pre_oci import (
     ServiceKeyDoesNotExist,
     pre_oci_model,
 )
+from endpoints.exception import DownstreamIssue
 from util.config.schema import CONFIG_SCHEMA
 from util.parsing import truthy_bool
-from util.registry.gzipinputstream import GzipInputStream
+from util.registry.gzipinputstream import GzipInputStream, UnrecognizedStreamError
 from util.request import get_request_ip
 from util.useremails import send_confirmation_email, send_recovery_email
 from util.validation import validate_service_key_name
@@ -98,7 +100,7 @@ class SuperUserAggregateLogs(ApiResource):
         Returns the aggregated logs for the current system.
         """
         if allow_if_any_superuser():
-            (start_time, end_time) = _validate_logs_arguments(
+            start_time, end_time = _validate_logs_arguments(
                 parsed_args["starttime"], parsed_args["endtime"]
             )
             try:
@@ -141,7 +143,7 @@ class SuperUserLogs(ApiResource):
             start_time = parsed_args["starttime"]
             end_time = parsed_args["endtime"]
 
-            (start_time, end_time) = _validate_logs_arguments(start_time, end_time)
+            start_time, end_time = _validate_logs_arguments(start_time, end_time)
             try:
                 log_entry_page = logs_model.lookup_logs(start_time, end_time, page_token=page_token)
             except SearchNotConfiguredError as e:
@@ -878,6 +880,12 @@ class SuperUserOrganizationManagement(ApiResource):
         Deletes the specified organization.
         """
         if SuperUserPermission().can():
+            try:
+                model.organization.get_organization(name)
+            except model.InvalidOrganizationException:
+                raise NotFound()
+
+            log_action("org_delete", name, {"namespace": name})
             pre_oci_model.mark_organization_for_deletion(name)
             return "", 204
 
@@ -1021,7 +1029,7 @@ class SuperUserServiceKeyManagement(ApiResource):
             )
 
             # Generate a key with a private key that we *never save*.
-            (private_key, key_id) = pre_oci_model.generate_service_key(
+            private_key, key_id = pre_oci_model.generate_service_key(
                 body["service"], expiration_date, metadata=metadata, name=key_name
             )
             # Auto-approve the service key.
@@ -1361,10 +1369,23 @@ class SuperUserRepositoryBuildLogsArchive(ApiResource):
             try:
                 path = log_archive.get_file_id_path(build_uuid)
                 data_stream = log_archive._storage.stream_read_file(log_archive._locations, path)
-                return send_file(GzipInputStream(data_stream), mimetype="application/json")
             except IOError:
                 logger.exception("Could not read archived build logs")
                 raise InvalidResponse("Archived logs not available")
+
+            try:
+                stream = GzipInputStream(data_stream)
+            except UnrecognizedStreamError as e:
+                logger.error(
+                    "Archived build logs for %s are neither gzip nor JSON; first bytes: %s",
+                    build_uuid,
+                    e.head.hex(),
+                )
+                raise DownstreamIssue("Archived logs are unreadable")
+
+            if stream.passthrough:
+                logger.warning("Archived build logs for %s arrived already decoded", build_uuid)
+            return send_file(stream, mimetype="application/json")
 
         raise Unauthorized()
 
@@ -1502,3 +1523,34 @@ class SuperUserDumpConfig(ApiResource):
             if features.SUPERUSER_CONFIGDUMP:
                 return process_config()
         raise Unauthorized()
+
+
+@resource("/v1/superuser/mirror/health")
+@show_if(features.REPO_MIRROR)
+@show_if(features.SUPER_USERS)
+class SuperUserRepositoryMirrorHealth(ApiResource):
+    """
+    Resource for checking global repository mirror health from the superuser panel.
+    """
+
+    @require_fresh_login
+    @nickname("getSuperUserRepositoryMirrorHealth")
+    def get(self):
+        """
+        Get a global mirror health summary without repository-identifying samples.
+        """
+        if not allow_if_any_superuser():
+            raise Unauthorized()
+
+        health_data = get_mirror_health_data(
+            detailed=False,
+            include_repository_details=False,
+        )
+
+        status_code = 200 if health_data["healthy"] else 503
+
+        return (
+            health_data,
+            status_code,
+            {"Cache-Control": _CACHE_CONTROL_NO_STORE},
+        )

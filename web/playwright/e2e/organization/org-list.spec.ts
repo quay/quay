@@ -1,11 +1,11 @@
-import {test, expect, uniqueName} from '../../fixtures';
-import {TEST_USERS} from '../../global-setup';
+import {test, expect, uniqueName, getTestUsers} from '../../fixtures';
 
 test.describe(
   'Organization List',
   {tag: ['@organization', '@critical']},
   () => {
-    test('search and filtering', async ({authenticatedPage}) => {
+    test('search and filtering', async ({authenticatedPage, quayConfig}) => {
+      const users = getTestUsers(quayConfig);
       await authenticatedPage.goto('/organization');
 
       // Wait for the table to load
@@ -15,11 +15,11 @@ test.describe(
 
       // Test basic search - search for current user
       const searchInput = authenticatedPage.getByPlaceholder(/Search by/);
-      await searchInput.fill(TEST_USERS.user.username);
+      await searchInput.fill(users.user.username);
 
       // Should find the user's namespace
       await expect(
-        authenticatedPage.getByRole('link', {name: TEST_USERS.user.username}),
+        authenticatedPage.getByRole('link', {name: users.user.username}),
       ).toBeVisible();
 
       // Reset search
@@ -49,9 +49,9 @@ test.describe(
         .click();
 
       // Search with regex pattern starting with 't' (should match testuser)
-      await searchInput.fill(`^${TEST_USERS.user.username.charAt(0)}`);
+      await searchInput.fill(`^${users.user.username.charAt(0)}`);
       await expect(
-        authenticatedPage.getByRole('link', {name: TEST_USERS.user.username}),
+        authenticatedPage.getByRole('link', {name: users.user.username}),
       ).toBeVisible();
 
       // Reset and verify results restored
@@ -59,8 +59,12 @@ test.describe(
       await expect(
         authenticatedPage.locator('td[data-label="Name"]').first(),
       ).toBeVisible();
+
+      // Verify search still finds the user's namespace after reset,
+      // without depending on its row position in the unfiltered list
+      await searchInput.fill(users.user.username);
       await expect(
-        authenticatedPage.getByRole('link', {name: TEST_USERS.user.username}),
+        authenticatedPage.getByRole('link', {name: users.user.username}),
       ).toBeVisible();
     });
 
@@ -141,6 +145,66 @@ test.describe(
         authenticatedPage.locator('td[data-label="Name"]'),
       ).toHaveCount(5);
     });
+
+    test(
+      'search resets pagination to page 1',
+      {tag: '@PROJQUAY-5746'},
+      async ({authenticatedPage, api}) => {
+        // Create enough organizations to span two pages. Use a run-unique
+        // prefix so the search below only ever matches orgs from this test.
+        const testPrefix = uniqueName('pageresettest');
+        const orgPromises = Array.from({length: 21}, () =>
+          api.organization(testPrefix),
+        );
+        await Promise.all(orgPromises);
+
+        await authenticatedPage.goto('/organization');
+        await authenticatedPage.getByPlaceholder(/Search by/).fill(testPrefix);
+
+        await expect(
+          authenticatedPage.locator(
+            '[data-testid="orgslist-pagination"] .pf-v6-c-pagination__total-items',
+          ),
+        ).toContainText('1 - 20 of 21');
+
+        // Capture the org shown first on page 1
+        const page1OrgName = (
+          await authenticatedPage
+            .locator('td[data-label="Name"] a')
+            .first()
+            .textContent()
+        ).trim();
+
+        // Go to page 2
+        await authenticatedPage
+          .locator('button[aria-label="Go to next page"]')
+          .first()
+          .click();
+        await expect(
+          authenticatedPage.locator(
+            '[data-testid="orgslist-pagination"] .pf-v6-c-pagination__total-items',
+          ),
+        ).toContainText('21 - 21 of 21');
+
+        // Search for the org that is on page 1 while still on page 2
+        await authenticatedPage
+          .getByPlaceholder(/Search by/)
+          .fill(page1OrgName);
+
+        // Pagination should reset to page 1 and show the matched org
+        await expect(
+          authenticatedPage.locator(
+            '[data-testid="orgslist-pagination"] .pf-v6-c-pagination__total-items',
+          ),
+        ).toContainText('1 - 1 of 1');
+        await expect(
+          authenticatedPage.getByRole('link', {
+            name: page1OrgName,
+            exact: true,
+          }),
+        ).toBeVisible();
+      },
+    );
 
     test(
       'organization CRUD lifecycle',
@@ -321,7 +385,8 @@ test.describe(
     test(
       'displays avatars',
       {tag: '@PROJQUAY-9749'},
-      async ({authenticatedPage}) => {
+      async ({authenticatedPage, quayConfig}) => {
+        const users = getTestUsers(quayConfig);
         await authenticatedPage.goto('/organization');
 
         // Wait for table to load
@@ -332,12 +397,12 @@ test.describe(
         // Search for the current user's namespace (user namespaces have avatars)
         await authenticatedPage
           .getByPlaceholder(/Search by/)
-          .fill(TEST_USERS.user.username);
+          .fill(users.user.username);
 
         // Verify the user's row has an avatar
         const userRow = authenticatedPage.locator('tr').filter({
           has: authenticatedPage.getByRole('link', {
-            name: TEST_USERS.user.username,
+            name: users.user.username,
           }),
         });
         await expect(userRow.locator('.pf-v6-c-avatar')).toBeVisible();
@@ -348,135 +413,147 @@ test.describe(
       'Superuser Features',
       {tag: '@feature:SUPERUSERS_FULL_ACCESS'},
       () => {
-        test('displays user status labels', async ({superuserPage}) => {
-          await superuserPage.goto('/organization');
+        test(
+          'displays user status labels',
+          {tag: '@superuser'},
+          async ({superuserPage, quayConfig}) => {
+            const users = getTestUsers(quayConfig);
+            await superuserPage.goto('/organization');
 
-          // Wait for table to load
-          await expect(
-            superuserPage.locator('td[data-label="Name"]').first(),
-          ).toBeVisible();
+            // Wait for table to load
+            await expect(
+              superuserPage.locator('td[data-label="Name"]').first(),
+            ).toBeVisible();
 
-          // Search for admin (superuser) and verify label
-          await superuserPage
-            .getByPlaceholder(/Search by/)
-            .fill(TEST_USERS.admin.username);
-          const adminRow = superuserPage.locator('tr').filter({
-            has: superuserPage.getByRole('link', {
-              name: TEST_USERS.admin.username,
-            }),
-          });
-          await expect(adminRow.getByText('Superuser')).toBeVisible();
+            // Search for admin (superuser) and verify label
+            await superuserPage
+              .getByPlaceholder(/Search by/)
+              .fill(users.admin.username);
+            const adminRow = superuserPage.locator('tr').filter({
+              has: superuserPage.getByRole('link', {
+                name: users.admin.username,
+              }),
+            });
+            await expect(adminRow.getByText('Superuser')).toBeVisible();
 
-          // Search for readonly user and verify "Global Readonly Superuser" label with cyan color
-          await superuserPage.locator('[aria-label="Reset search"]').click();
-          await superuserPage
-            .getByPlaceholder(/Search by/)
-            .fill(TEST_USERS.readonly.username);
-          const readonlyRow = superuserPage.locator('tr').filter({
-            has: superuserPage.getByRole('link', {
-              name: TEST_USERS.readonly.username,
-            }),
-          });
-          await expect(
-            readonlyRow.getByText('Global Readonly Superuser'),
-          ).toBeVisible();
-          await expect(
-            readonlyRow
-              .locator('.pf-v6-c-label.pf-m-teal')
-              .getByText('Global Readonly Superuser'),
-          ).toBeVisible();
+            // Search for readonly user and verify "Global Readonly Superuser" label with cyan color
+            await superuserPage.locator('[aria-label="Reset search"]').click();
+            await superuserPage
+              .getByPlaceholder(/Search by/)
+              .fill(users.readonly.username);
+            const readonlyRow = superuserPage.locator('tr').filter({
+              has: superuserPage.getByRole('link', {
+                name: users.readonly.username,
+              }),
+            });
+            await expect(
+              readonlyRow.getByText('Global Readonly Superuser'),
+            ).toBeVisible();
+            await expect(
+              readonlyRow
+                .locator('.pf-v6-c-label.pf-m-teal')
+                .getByText('Global Readonly Superuser'),
+            ).toBeVisible();
 
-          // Verify regular superuser doesn't have "Global Readonly Superuser" label
-          await superuserPage.locator('[aria-label="Reset search"]').click();
-          await superuserPage
-            .getByPlaceholder(/Search by/)
-            .fill(TEST_USERS.admin.username);
-          const adminRowAgain = superuserPage.locator('tr').filter({
-            has: superuserPage.getByRole('link', {
-              name: TEST_USERS.admin.username,
-            }),
-          });
-          await expect(adminRowAgain.getByText('Superuser')).toBeVisible();
-          await expect(
-            adminRowAgain.getByText('Global Readonly Superuser'),
-          ).not.toBeVisible();
-        });
+            // Verify regular superuser doesn't have "Global Readonly Superuser" label
+            await superuserPage.locator('[aria-label="Reset search"]').click();
+            await superuserPage
+              .getByPlaceholder(/Search by/)
+              .fill(users.admin.username);
+            const adminRowAgain = superuserPage.locator('tr').filter({
+              has: superuserPage.getByRole('link', {
+                name: users.admin.username,
+              }),
+            });
+            await expect(adminRowAgain.getByText('Superuser')).toBeVisible();
+            await expect(
+              adminRowAgain.getByText('Global Readonly Superuser'),
+            ).not.toBeVisible();
+          },
+        );
 
-        test('shows user orgs when superuser API fails', async ({
-          superuserPage,
-          superuserApi,
-        }) => {
-          // Create an org that the superuser owns
-          const ownedOrg = await superuserApi.organization('ownedbyadmin');
+        test(
+          'shows user orgs when superuser API fails',
+          {tag: '@superuser'},
+          async ({superuserPage, superuserApi, quayConfig}) => {
+            // Create an org that the superuser owns
+            const ownedOrg = await superuserApi.organization('ownedbyadmin');
 
-          // Mock superuser API endpoints to return 403 (fresh login required)
-          await superuserPage.route(
-            '**/api/v1/superuser/organizations/',
-            async (route) => {
-              await route.fulfill({
-                status: 403,
-                body: JSON.stringify({error: 'Fresh login required'}),
-              });
-            },
-          );
-          await superuserPage.route(
-            '**/api/v1/superuser/users/',
-            async (route) => {
-              await route.fulfill({
-                status: 403,
-                body: JSON.stringify({error: 'Fresh login required'}),
-              });
-            },
-          );
+            // Mock superuser API endpoints to return 403 (fresh login required)
+            await superuserPage.route(
+              '**/api/v1/superuser/organizations/',
+              async (route) => {
+                await route.fulfill({
+                  status: 403,
+                  body: JSON.stringify({error: 'Fresh login required'}),
+                });
+              },
+            );
+            await superuserPage.route(
+              '**/api/v1/superuser/users/',
+              async (route) => {
+                await route.fulfill({
+                  status: 403,
+                  body: JSON.stringify({error: 'Fresh login required'}),
+                });
+              },
+            );
 
-          await superuserPage.goto('/organization');
+            await superuserPage.goto('/organization');
 
-          // Wait for table to load
-          await expect(
-            superuserPage.locator('td[data-label="Name"]').first(),
-          ).toBeVisible();
+            // Wait for table to load
+            await expect(
+              superuserPage.locator('td[data-label="Name"]').first(),
+            ).toBeVisible();
 
-          // Should still show superuser's own organizations and namespace
-          await expect(
-            superuserPage.getByRole('link', {
-              name: TEST_USERS.admin.username,
+            // Should still show superuser's own organizations and namespace
+            await expect(
+              superuserPage.getByRole('link', {
+                name: getTestUsers(quayConfig).admin.username,
+                exact: true,
+              }),
+            ).toBeVisible();
+            await expect(
+              superuserPage.getByRole('link', {
+                name: ownedOrg.name,
+                exact: true,
+              }),
+            ).toBeVisible();
+          },
+        );
+
+        test(
+          'shows combined orgs and no duplicates',
+          {tag: '@superuser'},
+          async ({superuserPage, superuserApi}) => {
+            // Create an org for testing
+            const testOrg = await superuserApi.organization('combinedtest');
+
+            await superuserPage.goto('/organization');
+
+            // Wait for table to load
+            await expect(
+              superuserPage.locator('td[data-label="Name"]').first(),
+            ).toBeVisible();
+
+            // Search for the test org
+            await superuserPage
+              .getByPlaceholder(/Search by/)
+              .fill(testOrg.name);
+
+            // Should show exactly once (no duplicates)
+            await expect(
+              superuserPage.locator(
+                '[data-testid="orgslist-pagination"] .pf-v6-c-pagination__total-items',
+              ),
+            ).toContainText('1 - 1 of 1');
+            const orgLinks = superuserPage.getByRole('link', {
+              name: testOrg.name,
               exact: true,
-            }),
-          ).toBeVisible();
-          await expect(
-            superuserPage.getByRole('link', {name: ownedOrg.name, exact: true}),
-          ).toBeVisible();
-        });
-
-        test('shows combined orgs and no duplicates', async ({
-          superuserPage,
-          superuserApi,
-        }) => {
-          // Create an org for testing
-          const testOrg = await superuserApi.organization('combinedtest');
-
-          await superuserPage.goto('/organization');
-
-          // Wait for table to load
-          await expect(
-            superuserPage.locator('td[data-label="Name"]').first(),
-          ).toBeVisible();
-
-          // Search for the test org
-          await superuserPage.getByPlaceholder(/Search by/).fill(testOrg.name);
-
-          // Should show exactly once (no duplicates)
-          await expect(
-            superuserPage.locator(
-              '[data-testid="orgslist-pagination"] .pf-v6-c-pagination__total-items',
-            ),
-          ).toContainText('1 - 1 of 1');
-          const orgLinks = superuserPage.getByRole('link', {
-            name: testOrg.name,
-            exact: true,
-          });
-          await expect(orgLinks).toHaveCount(1);
-        });
+            });
+            await expect(orgLinks).toHaveCount(1);
+          },
+        );
       },
     );
 
@@ -484,72 +561,80 @@ test.describe(
       'Read-only Superuser',
       {tag: '@feature:SUPERUSERS_FULL_ACCESS'},
       () => {
-        test('can see orgs but cannot perform actions', async ({
-          readonlyPage,
-          superuserApi,
-        }) => {
-          // Create orgs that readonly user doesn't own
-          const otherOrg = await superuserApi.organization('readonlytest');
+        test(
+          'can see orgs but cannot perform actions',
+          {tag: '@superuser'},
+          async ({readonlyPage, superuserApi, quayConfig}) => {
+            // Create orgs that readonly user doesn't own
+            const otherOrg = await superuserApi.organization('readonlytest');
 
-          await readonlyPage.goto('/organization');
+            await readonlyPage.goto('/organization');
 
-          // Wait for table to load
-          await expect(
-            readonlyPage.locator('td[data-label="Name"]').first(),
-          ).toBeVisible();
+            // Wait for table to load
+            await expect(
+              readonlyPage.locator('td[data-label="Name"]').first(),
+            ).toBeVisible();
 
-          // Can see all orgs/users
-          await expect(
-            readonlyPage.getByRole('link', {
-              name: TEST_USERS.readonly.username,
-              exact: true,
-            }),
-          ).toBeVisible();
-          await expect(
-            readonlyPage.getByRole('link', {name: otherOrg.name, exact: true}),
-          ).toBeVisible();
+            // Can see all orgs/users
+            await expect(
+              readonlyPage.getByRole('link', {
+                name: getTestUsers(quayConfig).readonly.username,
+                exact: true,
+              }),
+            ).toBeVisible();
+            await expect(
+              readonlyPage.getByRole('link', {
+                name: otherOrg.name,
+                exact: true,
+              }),
+            ).toBeVisible();
 
-          // Settings column header should NOT exist for read-only superusers
-          await expect(
-            readonlyPage.locator('th').getByText('Settings'),
-          ).not.toBeVisible();
+            // Settings column header should NOT exist for read-only superusers
+            await expect(
+              readonlyPage.locator('th').getByText('Settings'),
+            ).not.toBeVisible();
 
-          // No kebab menus should be visible (canModify = false)
-          await expect(
-            readonlyPage.locator('[data-testid$="-options-toggle"]'),
-          ).not.toBeVisible();
+            // No kebab menus should be visible (canModify = false)
+            await expect(
+              readonlyPage.locator('[data-testid$="-options-toggle"]'),
+            ).not.toBeVisible();
 
-          // Create Organization button SHOULD exist (regular user action)
-          await expect(
-            readonlyPage.locator('#create-organization-button'),
-          ).toBeVisible();
+            // Create Organization button SHOULD exist (regular user action)
+            await expect(
+              readonlyPage.locator('#create-organization-button'),
+            ).toBeVisible();
 
-          // Create User button should NOT exist (superuser-only action)
-          await expect(
-            readonlyPage.locator('[data-testid="create-user-button"]'),
-          ).not.toBeVisible();
+            // Create User button should NOT exist (superuser-only action)
+            await expect(
+              readonlyPage.locator('[data-testid="create-user-button"]'),
+            ).not.toBeVisible();
 
-          // Can't select orgs they don't own - search for other org
-          await readonlyPage.getByPlaceholder(/Search by/).fill(otherOrg.name);
-          const otherOrgRow = readonlyPage.locator('tr').filter({
-            has: readonlyPage.getByRole('link', {name: otherOrg.name}),
-          });
-          await expect(
-            otherOrgRow.locator('input[type="checkbox"]'),
-          ).not.toBeVisible();
+            // Can't select orgs they don't own - search for other org
+            await readonlyPage
+              .getByPlaceholder(/Search by/)
+              .fill(otherOrg.name);
+            const otherOrgRow = readonlyPage.locator('tr').filter({
+              has: readonlyPage.getByRole('link', {name: otherOrg.name}),
+            });
+            await expect(
+              otherOrgRow.locator('input[type="checkbox"]'),
+            ).not.toBeVisible();
 
-          // Can select own namespace
-          await readonlyPage.locator('[aria-label="Reset search"]').click();
-          await readonlyPage
-            .getByPlaceholder(/Search by/)
-            .fill(TEST_USERS.readonly.username);
-          const ownRow = readonlyPage.locator('tr').filter({
-            has: readonlyPage.getByRole('link', {
-              name: TEST_USERS.readonly.username,
-            }),
-          });
-          await expect(ownRow.locator('input[type="checkbox"]')).toBeVisible();
-        });
+            // Can select own namespace
+            await readonlyPage.locator('[aria-label="Reset search"]').click();
+            await readonlyPage
+              .getByPlaceholder(/Search by/)
+              .fill(getTestUsers(quayConfig).readonly.username);
+            const ownRow = readonlyPage.locator('tr').filter({
+              has: readonlyPage.getByRole('link', {
+                name: getTestUsers(quayConfig).readonly.username,
+              }),
+            });
+            await expect(
+              ownRow.locator('input[type="checkbox"]'),
+            ).toBeVisible();
+          },
+        );
       },
     );
 
@@ -559,7 +644,7 @@ test.describe(
       () => {
         test(
           'superuser displays quota consumed column',
-          {tag: '@PROJQUAY-9641'},
+          {tag: ['@PROJQUAY-9641', '@superuser']},
           async ({superuserPage, superuserApi}) => {
             // Create org with quota
             const org = await superuserApi.organization('quotatest');
@@ -586,10 +671,11 @@ test.describe(
 
         test(
           'regular user sees their own namespace quota',
-          {tag: '@PROJQUAY-9886'},
-          async ({authenticatedPage, superuserApi}) => {
+          {tag: ['@PROJQUAY-9886', '@superuser']},
+          async ({authenticatedPage, superuserApi, quayConfig}) => {
+            const users = getTestUsers(quayConfig);
             // Superuser creates quota for the test user's namespace (uses superuser API for user namespaces)
-            await superuserApi.userQuota(TEST_USERS.user.username, 10737418240);
+            await superuserApi.userQuota(users.user.username, 10737418240);
 
             await authenticatedPage.goto('/organization');
 
@@ -601,10 +687,10 @@ test.describe(
             // Find user's own namespace row and verify quota is displayed
             await authenticatedPage
               .getByPlaceholder(/Search by/)
-              .fill(TEST_USERS.user.username);
+              .fill(users.user.username);
             const userRow = authenticatedPage.locator('tr').filter({
               has: authenticatedPage.getByRole('link', {
-                name: TEST_USERS.user.username,
+                name: users.user.username,
               }),
             });
             const sizeCell = userRow.locator('td[data-label="Size"]');
@@ -616,7 +702,7 @@ test.describe(
 
         test(
           'registry calculation error shows correct modal title',
-          {tag: '@PROJQUAY-9874'},
+          {tag: ['@PROJQUAY-9874', '@superuser']},
           async ({superuserPage}) => {
             // Mock registry size endpoints
             await superuserPage.route(
@@ -671,7 +757,7 @@ test.describe(
 
         test(
           'displays "0.00 KiB" for zero registry size',
-          {tag: '@PROJQUAY-9860'},
+          {tag: ['@PROJQUAY-9860', '@superuser']},
           async ({superuserPage}) => {
             // Mock registry size endpoint with 0 bytes
             await superuserPage.route(

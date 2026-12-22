@@ -23,13 +23,15 @@ from endpoints.api.immutability_policy import *
 from endpoints.api.logs import *  # type: ignore[no-redef]
 from endpoints.api.manifest import *
 from endpoints.api.mirror import *  # type: ignore[no-redef]
-from endpoints.api.mirrorhealth import (
-    RepositoryMirrorHealth,
-    SuperUserRepositoryMirrorHealth,
-)
+from endpoints.api.mirrorhealth import RepositoryMirrorHealth
+from endpoints.api.namespacenotification import *
 from endpoints.api.namespacequota import *
 from endpoints.api.org_mirror import *  # type: ignore[no-redef]
 from endpoints.api.organization import *  # type: ignore[assignment,no-redef]
+from endpoints.api.organization_application_tokens import (
+    OrganizationApplicationToken,
+    OrganizationApplicationTokens,
+)
 from endpoints.api.permission import *  # type: ignore[no-redef]
 from endpoints.api.policy import *
 from endpoints.api.prototype import *
@@ -38,6 +40,14 @@ from endpoints.api.repository import *  # type: ignore[no-redef]
 from endpoints.api.repositorynotification import *  # type: ignore
 from endpoints.api.repotoken import *
 from endpoints.api.robot import *  # type: ignore[no-redef]
+from endpoints.api.robot_application_tokens import (
+    OrganizationRobotMintableScopes,
+    OrganizationRobotToken,
+    OrganizationRobotTokens,
+    UserRobotMintableScopes,
+    UserRobotToken,
+    UserRobotTokens,
+)
 from endpoints.api.search import *  # type: ignore
 from endpoints.api.secscan import *
 from endpoints.api.signing import *  # type: ignore[no-redef]
@@ -75,6 +85,23 @@ TAG_PARAMS = {"repository": "devtable/simple", "tag": "latest"}
 EXPORTLOGS_PARAMS = {"callback_email": "test@example.com"}
 ORG_IMMUTABILITY_POLICY_PARAMS = {"orgname": "buynlarge", "policy_uuid": "someuuid"}
 REPO_IMMUTABILITY_POLICY_PARAMS = {"repository": "devtable/simple", "policy_uuid": "someuuid"}
+ORG_APPLICATION_TOKEN_PARAMS = {"orgname": "buynlarge", "client_id": "missing-client-id"}
+ORG_APPLICATION_TOKEN_UUID_PARAMS = {
+    "orgname": "buynlarge",
+    "client_id": "missing-client-id",
+    "token_uuid": "someuuid",
+}
+ORG_NS_NOTIFICATION_PARAMS = {"orgname": "buynlarge"}
+ORG_NS_NOTIFICATION_UUID_PARAMS = {"orgname": "buynlarge", "uuid": "someuuid"}
+USER_NS_NOTIFICATION_UUID_PARAMS = {"uuid": "someuuid"}
+USER_ROBOT_TOKEN_PARAMS = {"robot_shortname": "missingrobot"}
+USER_ROBOT_TOKEN_UUID_PARAMS = {"robot_shortname": "missingrobot", "token_uuid": "someuuid"}
+ORG_ROBOT_TOKEN_PARAMS = {"orgname": "buynlarge", "robot_shortname": "missingrobot"}
+ORG_ROBOT_TOKEN_UUID_PARAMS = {
+    "orgname": "buynlarge",
+    "robot_shortname": "missingrobot",
+    "token_uuid": "someuuid",
+}
 
 
 SECURITY_TESTS: List[
@@ -4323,6 +4350,99 @@ SECURITY_TESTS: List[
     (OrgLogs, "GET", {"orgname": "buynlarge"}, None, "freshuser", 403),
     (OrgLogs, "GET", {"orgname": "buynlarge"}, None, "reader", 403),
     (OrgLogs, "GET", {"orgname": "buynlarge"}, None, "globalreadonlysuperuser", 200),
+    (OrganizationApplicationTokens, "GET", ORG_APPLICATION_TOKEN_PARAMS, None, None, 401),
+    (OrganizationApplicationTokens, "GET", ORG_APPLICATION_TOKEN_PARAMS, None, "freshuser", 403),
+    (OrganizationApplicationTokens, "GET", ORG_APPLICATION_TOKEN_PARAMS, None, "reader", 403),
+    (OrganizationApplicationTokens, "GET", ORG_APPLICATION_TOKEN_PARAMS, None, "devtable", 404),
+    (
+        OrganizationApplicationTokens,
+        "GET",
+        ORG_APPLICATION_TOKEN_PARAMS,
+        None,
+        "globalreadonlysuperuser",
+        404,
+    ),
+    (
+        OrganizationApplicationTokens,
+        "POST",
+        ORG_APPLICATION_TOKEN_PARAMS,
+        {"name": "Security token", "scope": "repo:read"},
+        None,
+        401,
+    ),
+    (
+        OrganizationApplicationTokens,
+        "POST",
+        ORG_APPLICATION_TOKEN_PARAMS,
+        {"name": "Security token", "scope": "repo:read"},
+        "freshuser",
+        403,
+    ),
+    (
+        OrganizationApplicationTokens,
+        "POST",
+        ORG_APPLICATION_TOKEN_PARAMS,
+        {"name": "Security token", "scope": "repo:read"},
+        "reader",
+        403,
+    ),
+    (
+        OrganizationApplicationTokens,
+        "POST",
+        ORG_APPLICATION_TOKEN_PARAMS,
+        {"name": "Security token", "scope": "repo:read"},
+        "devtable",
+        404,
+    ),
+    (
+        OrganizationApplicationTokens,
+        "POST",
+        ORG_APPLICATION_TOKEN_PARAMS,
+        {"name": "Security token", "scope": "repo:read"},
+        "globalreadonlysuperuser",
+        403,
+    ),
+    (OrganizationApplicationToken, "DELETE", ORG_APPLICATION_TOKEN_UUID_PARAMS, None, None, 401),
+    (UserRobotMintableScopes, "GET", USER_ROBOT_TOKEN_PARAMS, None, None, 401),
+    (OrganizationRobotMintableScopes, "GET", ORG_ROBOT_TOKEN_PARAMS, None, None, 401),
+    (UserRobotTokens, "GET", USER_ROBOT_TOKEN_PARAMS, None, None, 401),
+    (UserRobotTokens, "POST", USER_ROBOT_TOKEN_PARAMS, None, None, 401),
+    (UserRobotToken, "DELETE", USER_ROBOT_TOKEN_UUID_PARAMS, None, None, 401),
+    (OrganizationRobotTokens, "GET", ORG_ROBOT_TOKEN_PARAMS, None, None, 401),
+    (OrganizationRobotTokens, "POST", ORG_ROBOT_TOKEN_PARAMS, None, None, 401),
+    (OrganizationRobotToken, "DELETE", ORG_ROBOT_TOKEN_UUID_PARAMS, None, None, 401),
+    (
+        OrganizationApplicationToken,
+        "DELETE",
+        ORG_APPLICATION_TOKEN_UUID_PARAMS,
+        None,
+        "freshuser",
+        403,
+    ),
+    (
+        OrganizationApplicationToken,
+        "DELETE",
+        ORG_APPLICATION_TOKEN_UUID_PARAMS,
+        None,
+        "reader",
+        403,
+    ),
+    (
+        OrganizationApplicationToken,
+        "DELETE",
+        ORG_APPLICATION_TOKEN_UUID_PARAMS,
+        None,
+        "devtable",
+        404,
+    ),
+    (
+        OrganizationApplicationToken,
+        "DELETE",
+        ORG_APPLICATION_TOKEN_UUID_PARAMS,
+        None,
+        "globalreadonlysuperuser",
+        403,
+    ),
     (
         RepositoryVisibility,
         "POST",
@@ -7194,6 +7314,63 @@ SECURITY_TESTS: List[
         RepositoryImmutabilityPolicy,
         "DELETE",
         REPO_IMMUTABILITY_POLICY_PARAMS,
+        None,
+        "devtable",
+        404,
+    ),
+    # Namespace notification endpoints (gated by QUOTA_NOTIFICATIONS feature)
+    (OrgNamespaceNotificationList, "GET", ORG_NS_NOTIFICATION_PARAMS, None, None, 401),
+    (OrgNamespaceNotificationList, "GET", ORG_NS_NOTIFICATION_PARAMS, None, "freshuser", 403),
+    (OrgNamespaceNotificationList, "GET", ORG_NS_NOTIFICATION_PARAMS, None, "reader", 403),
+    (OrgNamespaceNotificationList, "GET", ORG_NS_NOTIFICATION_PARAMS, None, "devtable", 200),
+    (OrgNamespaceNotificationList, "POST", ORG_NS_NOTIFICATION_PARAMS, {}, None, 401),
+    (OrgNamespaceNotificationList, "POST", ORG_NS_NOTIFICATION_PARAMS, {}, "freshuser", 403),
+    (OrgNamespaceNotificationList, "POST", ORG_NS_NOTIFICATION_PARAMS, {}, "reader", 403),
+    (OrgNamespaceNotificationList, "POST", ORG_NS_NOTIFICATION_PARAMS, {}, "devtable", 400),
+    (OrgNamespaceNotification, "GET", ORG_NS_NOTIFICATION_UUID_PARAMS, None, None, 401),
+    (OrgNamespaceNotification, "GET", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "freshuser", 403),
+    (OrgNamespaceNotification, "GET", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "reader", 403),
+    (OrgNamespaceNotification, "GET", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "devtable", 404),
+    (OrgNamespaceNotification, "DELETE", ORG_NS_NOTIFICATION_UUID_PARAMS, None, None, 401),
+    (OrgNamespaceNotification, "DELETE", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "freshuser", 403),
+    (OrgNamespaceNotification, "DELETE", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "reader", 403),
+    (OrgNamespaceNotification, "DELETE", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "devtable", 404),
+    (OrgNamespaceNotification, "POST", ORG_NS_NOTIFICATION_UUID_PARAMS, None, None, 401),
+    (OrgNamespaceNotification, "POST", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "freshuser", 403),
+    (OrgNamespaceNotification, "POST", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "reader", 403),
+    (OrgNamespaceNotification, "POST", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "devtable", 404),
+    (TestOrgNamespaceNotification, "POST", ORG_NS_NOTIFICATION_UUID_PARAMS, None, None, 401),
+    (TestOrgNamespaceNotification, "POST", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "freshuser", 403),
+    (TestOrgNamespaceNotification, "POST", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "reader", 403),
+    (TestOrgNamespaceNotification, "POST", ORG_NS_NOTIFICATION_UUID_PARAMS, None, "devtable", 404),
+    (UserNamespaceNotificationList, "GET", {}, None, None, 401),
+    (UserNamespaceNotificationList, "GET", {}, None, "freshuser", 200),
+    (UserNamespaceNotificationList, "GET", {}, None, "devtable", 200),
+    (UserNamespaceNotificationList, "POST", {}, {}, None, 401),
+    (UserNamespaceNotificationList, "POST", {}, {}, "freshuser", 400),
+    (UserNamespaceNotificationList, "POST", {}, {}, "devtable", 400),
+    (UserNamespaceNotification, "GET", USER_NS_NOTIFICATION_UUID_PARAMS, None, None, 401),
+    (UserNamespaceNotification, "GET", USER_NS_NOTIFICATION_UUID_PARAMS, None, "freshuser", 404),
+    (UserNamespaceNotification, "GET", USER_NS_NOTIFICATION_UUID_PARAMS, None, "devtable", 404),
+    (UserNamespaceNotification, "DELETE", USER_NS_NOTIFICATION_UUID_PARAMS, None, None, 401),
+    (UserNamespaceNotification, "DELETE", USER_NS_NOTIFICATION_UUID_PARAMS, None, "freshuser", 404),
+    (UserNamespaceNotification, "DELETE", USER_NS_NOTIFICATION_UUID_PARAMS, None, "devtable", 404),
+    (UserNamespaceNotification, "POST", USER_NS_NOTIFICATION_UUID_PARAMS, None, None, 401),
+    (UserNamespaceNotification, "POST", USER_NS_NOTIFICATION_UUID_PARAMS, None, "freshuser", 404),
+    (UserNamespaceNotification, "POST", USER_NS_NOTIFICATION_UUID_PARAMS, None, "devtable", 404),
+    (TestUserNamespaceNotification, "POST", USER_NS_NOTIFICATION_UUID_PARAMS, None, None, 401),
+    (
+        TestUserNamespaceNotification,
+        "POST",
+        USER_NS_NOTIFICATION_UUID_PARAMS,
+        None,
+        "freshuser",
+        404,
+    ),
+    (
+        TestUserNamespaceNotification,
+        "POST",
+        USER_NS_NOTIFICATION_UUID_PARAMS,
         None,
         "devtable",
         404,

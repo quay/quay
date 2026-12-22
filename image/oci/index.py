@@ -52,7 +52,7 @@ from image.oci.descriptor import get_descriptor_schema
 from image.oci.manifest import OCIManifest, OCIManifestDescriptor
 from image.shared import ManifestException
 from image.shared.interfaces import ManifestListInterface
-from image.shared.schemautil import LazyManifestLoader
+from image.shared.schemautil import LazyManifestLoader, non_string_value_keys
 from util.bytes import Bytes
 
 logger = logging.getLogger(__name__)
@@ -319,7 +319,23 @@ class OCIIndex(ManifestListInterface):
 
         Raises a ManifestException on failure.
         """
-        # Nothing to validate.
+        descriptors = {}
+        for index, manifest in enumerate(self._parsed.get(INDEX_MANIFESTS_KEY) or []):
+            descriptors[f"manifests[{index}]"] = manifest
+
+        if self._parsed.get(INDEX_SUBJECT_KEY) is not None:
+            descriptors["subject"] = self._parsed[INDEX_SUBJECT_KEY]
+
+        for location, descriptor in descriptors.items():
+            invalid_keys = non_string_value_keys(descriptor.get(INDEX_ANNOTATIONS_KEY))
+            if invalid_keys:
+                msg = f"{location} annotation values must be strings: {', '.join(invalid_keys)}"
+                raise MalformedIndex(msg)
+
+        invalid_keys = non_string_value_keys(self.annotations)
+        if invalid_keys:
+            msg = f"annotation values must be strings: {', '.join(invalid_keys)}"
+            raise MalformedIndex(msg)
 
     def child_manifests(self, content_retriever):
         return self.manifests(content_retriever)
@@ -346,7 +362,9 @@ class OCIIndex(ManifestListInterface):
         if none.
         """
         for manifest_ref in self._parsed[INDEX_MANIFESTS_KEY]:
-            platform = manifest_ref[INDEX_PLATFORM_KEY]
+            platform = manifest_ref.get(INDEX_PLATFORM_KEY)
+            if platform is None:
+                continue
             architecture = platform.get(INDEX_ARCHITECTURE_KEY, None)
             os = platform.get(INDEX_OS_KEY, None)
             if architecture == "amd64" and os == "linux":
@@ -391,9 +409,11 @@ class OCIIndex(ManifestListInterface):
         if none or error.
         """
         for manifest_ref in self.manifests(content_retriever):
-            platform = manifest_ref._manifest_data[INDEX_PLATFORM_KEY]
-            architecture = platform[INDEX_ARCHITECTURE_KEY]
-            os = platform[INDEX_OS_KEY]
+            platform = manifest_ref._manifest_data.get(INDEX_PLATFORM_KEY)
+            if platform is None:
+                continue
+            architecture = platform.get(INDEX_ARCHITECTURE_KEY)
+            os = platform.get(INDEX_OS_KEY)
             if architecture != "amd64" or os != "linux":
                 continue
 

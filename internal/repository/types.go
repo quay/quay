@@ -1,4 +1,4 @@
-// Package repository contains repository business operations.
+// Package repository defines repository identity, visibility, and state types.
 package repository
 
 // Ref identifies a repository by namespace and name.
@@ -15,16 +15,28 @@ const (
 	VisibilityPublic Visibility = "public"
 	// VisibilityPrivate requires authentication and permission to pull.
 	VisibilityPrivate Visibility = "private"
-)
 
-// Valid reports whether v is a supported repository visibility.
-func (v Visibility) Valid() bool {
-	return v == VisibilityPublic || v == VisibilityPrivate
-}
+	// StateNormal allows repository writes.
+	StateNormal int64 = 0
+	// StateReadOnly denies repository writes.
+	StateReadOnly int64 = 1
+	// StateMirror allows writes only from the configured repository mirror robot.
+	StateMirror int64 = 2
+	// StateMarkedForDeletion hides repositories from normal operations.
+	StateMarkedForDeletion int64 = 3
+	// StateOrgMirror allows writes only from the configured organization mirror robot.
+	StateOrgMirror int64 = 4
+
+	// KindImage is the repositorykind id for image repositories.
+	KindImage int64 = 1
+)
 
 // Repository contains repository fields needed by business operations.
 type Repository struct {
-	ID         int64
-	Ref        Ref
-	Visibility Visibility
+	ID               int64
+	Ref              Ref
+	Visibility       Visibility
+	State            int64
+	KindID           int64
+	NamespaceEnabled bool
 }
