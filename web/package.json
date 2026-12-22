@@ -138,6 +138,7 @@
     "react-router": ">=6.30.6 <7.0.0",
     "websocket-driver": ">=0.8.2",
     "webpack-dev-middleware": ">=7.4.6 <8.0.0",
-    "hast-util-raw": ">=9.2.1"
+    "hast-util-raw": ">=9.2.1",
+    "sanitize-html": ">=2.18.0"
   }
 }
