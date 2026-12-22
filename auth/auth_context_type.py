@@ -198,7 +198,8 @@ class ValidatedAuthContext(AuthContext):
             return self.appspecifictoken.user
 
         if self.signed_data:
-            return model.user.get_user(self.signed_data["user_context"])
+            user_uuid = self.signed_data.get("user_context")
+            return model.user.get_user_by_uuid(user_uuid) if user_uuid else None
 
         return self.user if self.user else self.robot
 
