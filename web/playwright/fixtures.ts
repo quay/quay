@@ -821,10 +821,17 @@ export class TestApi {
   async oauthApplication(
     orgName: string,
     namePrefix = 'oauth-app',
+    redirectUri?: string,
+    appUri?: string,
   ): Promise<CreatedOAuthApp> {
     const name = uniqueName(namePrefix);
 
-    const result = await this.client.createOAuthApplication(orgName, name);
+    const result = await this.client.createOAuthApplication(
+      orgName,
+      name,
+      redirectUri,
+      appUri,
+    );
 
     this.cleanupStack.push(async () => {
       try {

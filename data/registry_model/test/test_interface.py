@@ -431,6 +431,73 @@ def test_retarget_tag_history(use_manifest, registry_model):
     assert len(new_history) == len(history) + 1
 
 
+def test_get_legacy_image_rejects_cross_repository_image_id(registry_model):
+    authorized_repository_ref = registry_model.lookup_repository("devtable", "shared")
+    other_repository_ref = registry_model.lookup_repository("buynlarge", "orgrepo")
+
+    other_image_id = registry_model.get_tag_legacy_image_id(other_repository_ref, "latest", storage)
+    assert other_image_id is not None
+
+    assert (
+        registry_model.get_legacy_image(other_repository_ref, other_image_id, storage) is not None
+    )
+    assert (
+        registry_model.get_legacy_image(authorized_repository_ref, other_image_id, storage) is None
+    )
+
+
+def _create_schema2_manifest_for_cross_repository_test(repository_ref):
+    config_json = json.dumps(
+        {
+            "config": {},
+            "rootfs": {"type": "layers", "diff_ids": []},
+            "history": [],
+        }
+    )
+    app_config = {"TESTING": True}
+    with upload_blob(repository_ref, storage, BlobUploadSettings(500, 500)) as upload:
+        upload.upload_chunk(app_config, BytesIO(config_json.encode("utf-8")))
+        blob = upload.commit_to_blob(app_config)
+
+    builder = DockerSchema2ManifestBuilder()
+    builder.set_config_digest(blob.digest, blob.compressed_size)
+    builder.add_layer("sha256:abcd", 1234, urls=["http://example.com/layer"])
+    return builder.build()
+
+
+def test_retarget_tag_rejects_manifest_from_different_repository(registry_model):
+    authorized_repository_ref = registry_model.lookup_repository("devtable", "shared")
+    other_repository_ref = registry_model.lookup_repository("buynlarge", "orgrepo")
+    requested_tag = "unauthorized-new-tag"
+
+    assert authorized_repository_ref is not None
+    assert other_repository_ref is not None
+
+    schema2_manifest = _create_schema2_manifest_for_cross_repository_test(
+        other_repository_ref
+    )
+    other_manifest, other_tag = registry_model.create_manifest_and_retarget_tag(
+        other_repository_ref, schema2_manifest, "schema2-source", storage
+    )
+
+    assert other_manifest is not None
+    assert other_tag is not None
+    assert registry_model.get_repo_tag(other_repository_ref, requested_tag) is None
+    assert registry_model.get_repo_tag(authorized_repository_ref, requested_tag) is None
+
+    assert registry_model.retarget_tag(
+        authorized_repository_ref,
+        requested_tag,
+        other_manifest,
+        storage,
+        docker_v2_signing_key,
+    ) is None
+
+    # A vulnerable schema 2 retarget would create this tag in the manifest's repository.
+    assert registry_model.get_repo_tag(other_repository_ref, requested_tag) is None
+    assert registry_model.get_repo_tag(authorized_repository_ref, requested_tag) is None
+
+
 def test_change_repository_tag_expiration(registry_model):
     repository_ref = registry_model.lookup_repository("devtable", "simple")
     tag = registry_model.get_repo_tag(repository_ref, "latest")
