@@ -8,7 +8,7 @@ from auth.basic import validate_basic_auth
 from auth.cookie import validate_session_cookie
 from auth.oauth import validate_bearer_auth
 from auth.signedgrant import validate_signed_grant
-from auth.validateresult import AuthKind
+from auth.validateresult import AuthKind, ValidateResult
 from util.http import abort
 
 logger = logging.getLogger(__name__)
@@ -72,9 +72,30 @@ def _auth_decorator(pass_result=False, handlers=None):
     return processor
 
 
+def _validate_full_account_basic_auth(auth_header):
+    """Allow Basic authentication only when it represents a user's full account credentials."""
+    result = validate_basic_auth(auth_header)
+    if not result.auth_valid:
+        return result
+
+    populated_context_fields = {
+        name for name, value in vars(result.context).items() if value is not None
+    }
+    if populated_context_fields == {"user"}:
+        return result
+
+    return ValidateResult(
+        result.kind,
+        error_message="OAuth application authorization requires full account credentials",
+    )
+
+
 process_oauth = _auth_decorator(handlers=[validate_bearer_auth, validate_session_cookie])
 process_auth = _auth_decorator(handlers=[validate_signed_grant, validate_basic_auth])
 process_auth_or_cookie = _auth_decorator(handlers=[validate_basic_auth, validate_session_cookie])
+process_account_auth_or_cookie = _auth_decorator(
+    handlers=[_validate_full_account_basic_auth, validate_session_cookie]
+)
 process_basic_auth = _auth_decorator(handlers=[validate_basic_auth], pass_result=True)
 process_basic_auth_no_pass = _auth_decorator(handlers=[validate_basic_auth])
 

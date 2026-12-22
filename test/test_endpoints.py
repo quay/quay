@@ -12,13 +12,17 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 import jwt
 from authlib.jose import JsonWebKey
 from cryptography.hazmat.primitives import serialization
-from flask import url_for
+from flask import template_rendered, url_for
 from mock import patch
 from parameterized import parameterized, parameterized_class
 
 from app import app
+from auth.auth_context import get_authenticated_user
+from auth.credential_consts import OAUTH_TOKEN_USERNAME
 from data import model
-from data.database import ServiceKeyApprovalType
+from data.database import OAuthAuthorizationCode, ServiceKeyApprovalType
+from data.model.oauth import create_user_access_token
+from data.model.user import get_user
 from endpoints import keyserver
 from endpoints.api import api, api_bp
 from endpoints.api.user import Signin
@@ -339,6 +343,38 @@ class WebEndpointTestCase(EndpointTestCase):
             expected_code=200,
         )
 
+    def test_request_authorization_code_does_not_bind_server_values(self):
+        self.login("devtable", "password")
+
+        application_name = "Test {{ 7 * 7 }}"
+        application_uri = "https://example.com/{{ 8 * 8 }}"
+        redirect_uri = "https://example.com/callback"
+        state = "{{ 9 * 9 }}"
+        org = model.organization.get_organization("buynlarge")
+        app = model.oauth.create_application(
+            org, application_name, application_uri, redirect_uri
+        )
+
+        response = self.getResponse(
+            "web.request_authorization_code",
+            client_id=app.client_id,
+            redirect_uri=redirect_uri,
+            scope="repo:read",
+            state=state,
+            expected_code=200,
+        ).decode("utf-8")
+
+        self.assertIn(
+            f"<title ng-non-bindable>Authorize {application_name} · Quay</title>", response
+        )
+        self.assertIn('<div class="container auth-container" ng-non-bindable>', response)
+        self.assertIn(
+            '<div class="modal fade" id="confirmAuthorizeModal" ng-non-bindable>',
+            response,
+        )
+        self.assertIn(f'value="{state}"', response)
+        self.assertNotIn(application_uri, response)
+
     def test_build_status_badge(self):
         # Try for an invalid repository.
         self.getResponse("web.build_status_badge", repository="foo/bar", expected_code=404)
@@ -532,6 +568,61 @@ class OAuthTestCase(EndpointTestCase):
             with_csrf=False,
             expected_code=401,
         )
+
+    @parameterized.expand(["token", "code"])
+    def test_authorize_application_rejects_scoped_oauth_credentials(self, response_type):
+        user = get_user("devtable")
+        _, access_token = create_user_access_token(user, "deadbeef", "user:read")
+        token_count = len(list(model.oauth.list_access_tokens_for_user(user)))
+        form = {
+            "client_id": "deadbeef",
+            "redirect_uri": "http://localhost:8000/o2c.html",
+            "scope": "org:admin user:admin",
+            "response_type": response_type,
+        }
+
+        headers = {
+            "authorization": gen_basic_auth(OAUTH_TOKEN_USERNAME, access_token),
+        }
+        self.postResponse(
+            "web.authorize_application",
+            headers=headers,
+            form=form,
+            with_csrf=True,
+            expected_code=401,
+        )
+        assert len(list(model.oauth.list_access_tokens_for_user(user))) == token_count
+
+    @parameterized.expand(["token", "code"])
+    def test_request_authorization_code_rejects_scoped_oauth_credentials(self, response_type):
+        # Unlike newer branches, unauthenticated GET requests render the consent page.
+        # A scoped Basic credential must not establish an authenticated user or issue
+        # credentials, even when that user already has the requested grant.
+        user = get_user("devtable")
+        _, access_token = create_user_access_token(user, "deadbeef", "user:read")
+        token_count = len(list(model.oauth.list_access_tokens_for_user(user)))
+        code_count = OAuthAuthorizationCode.select().count()
+        rendered = []
+
+        def record_template(sender, template, context, **extra):
+            rendered.append((template.name, get_authenticated_user()))
+
+        with template_rendered.connected_to(record_template, app):
+            rv = self.app.get(
+                url_for(
+                    "web.request_authorization_code",
+                    client_id="deadbeef",
+                    redirect_uri="http://localhost:8000/o2c.html",
+                    scope="repo:admin",
+                    response_type=response_type,
+                ),
+                headers={"authorization": gen_basic_auth(OAUTH_TOKEN_USERNAME, access_token)},
+            )
+        self.assertEqual(rv.status_code, 200)
+        self.assertNotIn("Location", rv.headers)
+        self.assertEqual(rendered, [("oauthorize.html", None)])
+        assert len(list(model.oauth.list_access_tokens_for_user(user))) == token_count
+        assert OAuthAuthorizationCode.select().count() == code_count
 
     @parameterized.expand(["token", "code"])
     def test_authorize_nocsrf_correctheader(self, response_type):
