@@ -60,6 +60,19 @@ def ensure_namespace_enabled(f):
     return wrapper
 
 
+def _get_unscoped_user_context():
+    """Returns the authenticated user's UUID only for credentials without API scopes."""
+    context = get_authenticated_context()
+    user = get_authenticated_user()
+    if context is None or user is None:
+        return None
+
+    if context.authed_oauth_token is not None:
+        return None
+
+    return user.uuid
+
+
 def generate_headers(scope=GrantType.READ_REPOSITORY, add_grant_for_status=None):
     def decorator_method(f):
         @wraps(f)
@@ -89,8 +102,7 @@ def generate_headers(scope=GrantType.READ_REPOSITORY, add_grant_for_status=None)
 
                 # Generate a signed token for the user (if any) and the grants (if any)
                 if grants or get_authenticated_user():
-                    user_context = get_authenticated_user() and get_authenticated_user().username
-                    signature = generate_signed_token(grants, user_context)
+                    signature = generate_signed_token(grants, _get_unscoped_user_context())
                     response.headers["WWW-Authenticate"] = signature
                     response.headers["X-Docker-Token"] = signature
 
@@ -172,21 +184,26 @@ def get_user():
 
 @v1_bp.route("/users/<username>/", methods=["PUT"])
 @process_auth
+@check_v1_push_enabled(namespace_name_kwarg="username")
 @anon_allowed
 @check_readonly
 def update_user(username):
+    if _get_unscoped_user_context() is None:
+        abort(403)
+
+    authenticated_user = get_authenticated_user()
     permission = UserAdminPermission(username)
     if permission.can():
         update_request = request.get_json()
 
         if "password" in update_request:
             logger.debug("Updating user password")
-            model.user.change_password(get_authenticated_user(), update_request["password"])
+            model.user.change_password(authenticated_user, update_request["password"])
 
         return jsonify(
             {
-                "username": get_authenticated_user().username,
-                "email": get_authenticated_user().email,
+                "username": authenticated_user.username,
+                "email": authenticated_user.email,
             }
         )
 

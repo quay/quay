@@ -17,8 +17,9 @@ from mock import patch
 from parameterized import parameterized, parameterized_class
 
 from app import app
+from auth.credential_consts import OAUTH_TOKEN_USERNAME
 from data import model
-from data.database import NotificationKind, ServiceKeyApprovalType
+from data.database import NotificationKind, OAuthAuthorizationCode, ServiceKeyApprovalType
 from data.model.notification import list_notifications
 from data.model.oauth import create_user_access_token
 from data.model.organization import create_organization, get_organization
@@ -348,6 +349,38 @@ class WebEndpointTestCase(EndpointTestCase):
             expected_code=200,
         )
 
+    def test_request_authorization_code_does_not_bind_server_values(self):
+        self.login("devtable", "password")
+
+        application_name = "Test {{ 7 * 7 }}"
+        application_uri = "https://example.com/{{ 8 * 8 }}"
+        redirect_uri = "https://example.com/callback"
+        state = "{{ 9 * 9 }}"
+        org = model.organization.get_organization("buynlarge")
+        app = model.oauth.create_application(
+            org, application_name, application_uri, redirect_uri
+        )
+
+        response = self.getResponse(
+            "web.request_authorization_code",
+            client_id=app.client_id,
+            redirect_uri=redirect_uri,
+            scope="repo:read",
+            state=state,
+            expected_code=200,
+        ).decode("utf-8")
+
+        self.assertIn(
+            f"<title ng-non-bindable>Authorize {application_name} · Quay</title>", response
+        )
+        self.assertIn('<div class="container auth-container" ng-non-bindable>', response)
+        self.assertIn(
+            '<div class="modal fade" id="confirmAuthorizeModal" ng-non-bindable>',
+            response,
+        )
+        self.assertIn(f'value="{state}"', response)
+        self.assertNotIn(application_uri, response)
+
     def test_request_authorization_code_assignment_id_with_code(self):
         self.login("devtable", "password")
 
@@ -666,6 +699,75 @@ class OAuthTestCase(EndpointTestCase):
             "scope": "user:admin",
             "assignment_uuid": "assignmentid",
             "response_type": "token",
+        }
+
+        headers = dict(authorization=gen_basic_auth("devtable", "password"))
+        response = self.postResponse(
+            "web.authorize_application",
+            headers=headers,
+            form=form,
+            with_csrf=True,
+            expected_code=302,
+        )
+        assert "unauthorized_client" in response.headers["Location"]
+
+    @parameterized.expand(["token", "code"])
+    def test_authorize_application_rejects_scoped_oauth_credentials(self, response_type):
+        user = get_user("devtable")
+        _, access_token = create_user_access_token(user, "deadbeef", "user:read")
+        token_count = len(list(model.oauth.list_access_tokens_for_user(user)))
+        form = {
+            "client_id": "deadbeef",
+            "redirect_uri": "http://localhost:8000/o2c.html",
+            "scope": "org:admin user:admin",
+            "response_type": response_type,
+        }
+
+        headers = {
+            "authorization": gen_basic_auth(OAUTH_TOKEN_USERNAME, access_token),
+        }
+        self.postResponse(
+            "web.authorize_application",
+            headers=headers,
+            form=form,
+            with_csrf=True,
+            expected_code=401,
+        )
+        assert len(list(model.oauth.list_access_tokens_for_user(user))) == token_count
+
+    @parameterized.expand(["token", "code"])
+    def test_request_authorization_code_rejects_scoped_oauth_credentials(self, response_type):
+        # Note: devtable already has a `repo:admin` grant on client `deadbeef` (defined in
+        # initdb.py), so a scoped credential used to be able to silently mint a matching
+        # token or authorization code on this endpoint without a consent round-trip.
+        user = get_user("devtable")
+        _, access_token = create_user_access_token(user, "deadbeef", "user:read")
+        token_count = len(list(model.oauth.list_access_tokens_for_user(user)))
+        code_count = OAuthAuthorizationCode.select().count()
+
+        rv = self.app.get(
+            url_for(
+                "web.request_authorization_code",
+                client_id="deadbeef",
+                redirect_uri="http://localhost:8000/o2c.html",
+                scope="repo:admin",
+                response_type=response_type,
+            ),
+            headers={"authorization": gen_basic_auth(OAUTH_TOKEN_USERNAME, access_token)},
+        )
+        self.assertEqual(rv.status_code, 401)
+        assert len(list(model.oauth.list_access_tokens_for_user(user))) == token_count
+        assert OAuthAuthorizationCode.select().count() == code_count
+
+    def test_authorize_application_code_not_org_admin(self):
+        user = get_user("randomuser")
+        org = model.organization.create_organization("testorg", "testorg@devtable.com", user)
+        app = model.oauth.create_application(org, "test", "http://foo/bar", "http://foo/bar/baz")
+        form = {
+            "client_id": app.client_id,
+            "redirect_uri": app.redirect_uri,
+            "scope": "user:admin",
+            "response_type": "code",
         }
 
         headers = dict(authorization=gen_basic_auth("devtable", "password"))
