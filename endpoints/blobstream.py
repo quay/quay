@@ -8,6 +8,7 @@ import features
 from app import instance_keys
 from data.model import InvalidProxyCacheConfigException
 from data.model.proxy_cache import get_proxy_cache_config_for_org
+from data.registry_model.blobuploader import BLOB_CONTENT_TYPE
 from endpoints.decorators import route_show_if
 from proxy import Proxy, UpstreamRegistryError
 from storage.upstreamproxy import UPSTREAM_ACCESS_SCHEMA, UPSTREAM_PROXY_SUBJECT
@@ -223,7 +224,13 @@ def get_upstream_content(rest):
     if "accept-ranges" in upstream_resp.headers:
         headers["Accept-Ranges"] = upstream_resp.headers["accept-ranges"]
 
-    headers["Content-Type"] = upstream_resp.headers.get("content-type", "application/octet-stream")
+    # This endpoint serves raw blob bytes, nothing else. Never relay the upstream's
+    # Content-Type: an attacker-controlled proxy-cache upstream could declare
+    # text/html and have a browser render (and script) its response on the
+    # registry's own origin. application/octet-stream is what every registry
+    # client expects for blobs, and nosniff stops browsers from guessing.
+    headers["Content-Type"] = BLOB_CONTENT_TYPE
+    headers["X-Content-Type-Options"] = "nosniff"
 
     # use upstream response code and send it to the client
     return Response(

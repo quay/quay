@@ -289,6 +289,18 @@ class DatabaseAuthorizationProvider(AuthorizationProvider):
 
         return self._make_redirect_error_response(redirect_uri, "authorization_denied")
 
+    def get_authorization_code(self, response_type, client_id, redirect_uri, **params):
+        # Check for a valid client ID, and that the user administers the application's
+        # organization or holds an assignment for it, matching the token response type.
+        oauth_application = self.get_application_for_client_id(client_id)
+        if oauth_application is None or not self.is_org_admin_or_has_token_assignment(
+            oauth_application.organization, params.get("assignment_uuid")
+        ):
+            err = "unauthorized_client"
+            return self._make_redirect_error_response(redirect_uri, err)
+
+        return super().get_authorization_code(response_type, client_id, redirect_uri, **params)
+
     def get_token_response(
         self, response_type, client_id, redirect_uri, assignment_uuid=None, **params
     ):
