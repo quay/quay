@@ -495,6 +495,52 @@ def test_retarget_tag_history(use_manifest, registry_model):
     assert len(new_history) == len(history) + 1
 
 
+def test_get_legacy_image_rejects_cross_repository_image_id(registry_model):
+    authorized_repository_ref = registry_model.lookup_repository("devtable", "shared")
+    other_repository_ref = registry_model.lookup_repository("buynlarge", "orgrepo")
+
+    other_image_id = registry_model.get_tag_legacy_image_id(other_repository_ref, "latest", storage)
+    assert other_image_id is not None
+
+    assert (
+        registry_model.get_legacy_image(other_repository_ref, other_image_id, storage) is not None
+    )
+    assert (
+        registry_model.get_legacy_image(authorized_repository_ref, other_image_id, storage) is None
+    )
+
+
+def test_retarget_tag_rejects_manifest_from_different_repository(registry_model):
+    authorized_repository_ref = registry_model.lookup_repository("devtable", "shared")
+    other_repository_ref = registry_model.lookup_repository("buynlarge", "orgrepo")
+    requested_tag = "unauthorized-new-tag"
+
+    assert authorized_repository_ref is not None
+    assert other_repository_ref is not None
+
+    schema2_manifest = _create_schema2_manifest_with_labels(other_repository_ref, {})
+    other_manifest, other_tag = registry_model.create_manifest_and_retarget_tag(
+        other_repository_ref, schema2_manifest, "schema2-source", storage
+    )
+
+    assert other_manifest is not None
+    assert other_tag is not None
+    assert registry_model.get_repo_tag(other_repository_ref, requested_tag) is None
+    assert registry_model.get_repo_tag(authorized_repository_ref, requested_tag) is None
+
+    assert registry_model.retarget_tag(
+        authorized_repository_ref,
+        requested_tag,
+        other_manifest,
+        storage,
+        docker_v2_signing_key,
+    ) is None
+
+    # A vulnerable schema 2 retarget would create this tag in the manifest's repository.
+    assert registry_model.get_repo_tag(other_repository_ref, requested_tag) is None
+    assert registry_model.get_repo_tag(authorized_repository_ref, requested_tag) is None
+
+
 def test_change_repository_tag_expiration(registry_model):
     repository_ref = registry_model.lookup_repository("devtable", "simple")
     tag = registry_model.get_repo_tag(repository_ref, "latest")

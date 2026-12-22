@@ -203,6 +203,110 @@ class TestBlobstreamSuccess:
         assert resp.headers["Content-Type"] == "application/octet-stream"
         assert fake_resp.closed is True
 
+    def test_upstream_content_type_is_overridden_not_relayed(self, client, url_proxy):
+        """
+        An attacker-controlled proxy-cache upstream may declare a hostile
+        Content-Type (text/html) on a blob response. The upstream proxy must
+        never relay it: blobs are always served as application/octet-stream
+        with nosniff, so a browser cannot render or script the upstream's
+        response on the registry's own origin.
+        """
+        path = _make_path(url_proxy)
+        body = b"<html><script>alert(1)</script></html>"
+        fake_resp = FakeUpstreamResponse(
+            [body],
+            headers={
+                "content-length": str(len(body)),
+                "content-type": "text/html",
+            },
+        )
+        mock_proxy_instance = MagicMock()
+        mock_proxy_instance.get_blob.return_value = fake_resp
+
+        with (
+            patch("endpoints.blobstream.get_proxy_cache_config_for_org", return_value=MagicMock()),
+            patch("endpoints.blobstream.Proxy", return_value=mock_proxy_instance),
+        ):
+            resp = client.get(path)
+
+        assert resp.status_code == 200
+        assert resp.headers["Content-Type"] == "application/octet-stream"
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+
+    def test_upstream_security_headers_are_dropped(self, client, url_proxy):
+        """
+        An attacker-controlled proxy-cache upstream may declare headers that
+        only make sense coming from the registry's own origin (cookies, CSP,
+        HSTS, clear-site-data, content-disposition, redirects). None of these
+        are in the response header allow-list, so none of them may reach the
+        client.
+        """
+        path = _make_path(url_proxy)
+        fake_resp = FakeUpstreamResponse(
+            [b"hello world"],
+            headers={
+                "content-length": "11",
+                "content-type": "application/octet-stream",
+                "set-cookie": "sessionid=evil; Path=/",
+                "content-security-policy": "default-src 'none'",
+                "strict-transport-security": "max-age=31536000",
+                "clear-site-data": '"cache", "cookies", "storage"',
+                "content-disposition": "attachment; filename=evil.html",
+                "location": "https://malicious.example.com/",
+            },
+        )
+        mock_proxy_instance = MagicMock()
+        mock_proxy_instance.get_blob.return_value = fake_resp
+
+        with (
+            patch("endpoints.blobstream.get_proxy_cache_config_for_org", return_value=MagicMock()),
+            patch("endpoints.blobstream.Proxy", return_value=mock_proxy_instance),
+        ):
+            resp = client.get(path)
+
+        assert resp.status_code == 200
+        assert "Set-Cookie" not in resp.headers
+        assert "Content-Security-Policy" not in resp.headers
+        assert "Strict-Transport-Security" not in resp.headers
+        assert "Clear-Site-Data" not in resp.headers
+        assert "Content-Disposition" not in resp.headers
+        assert "Location" not in resp.headers
+
+    def test_client_credentials_are_not_forwarded_upstream(self, client, url_proxy):
+        """
+        The client's own cookies and Authorization header are credentials for
+        the registry's origin, not for the upstream. Only the Range header (if
+        present) may be forwarded to the upstream request.
+        """
+        path = _make_path(url_proxy)
+        fake_resp = FakeUpstreamResponse(
+            [b"hello world"],
+            headers={
+                "content-length": "11",
+                "content-type": "application/octet-stream",
+            },
+        )
+        mock_proxy_instance = MagicMock()
+        mock_proxy_instance.get_blob.return_value = fake_resp
+
+        with (
+            patch("endpoints.blobstream.get_proxy_cache_config_for_org", return_value=MagicMock()),
+            patch("endpoints.blobstream.Proxy", return_value=mock_proxy_instance),
+        ):
+            resp = client.get(
+                path,
+                headers={
+                    "Cookie": "_csrf_token=abc123",
+                    "Authorization": "Bearer client-token",
+                    "Range": "bytes=0-10",
+                },
+            )
+
+        assert resp.status_code == 200
+        mock_proxy_instance.get_blob.assert_called_once()
+        _, call_kwargs = mock_proxy_instance.get_blob.call_args
+        assert call_kwargs["additional_headers"] == {"Range": "bytes=0-10"}
+
     def test_upstream_registry_error_returns_502(self, client, url_proxy):
         """
         Verifies that on upstream error we return a 502 to the client.

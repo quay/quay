@@ -84,6 +84,11 @@ def put_tag(namespace_name, repo_name, tag):
             abort(400, TAG_ERROR)
 
         image_id = json.loads(request.data)
+        existing_tag = registry_model.get_repo_tag(repository_ref, tag)
+        original_manifest_digest = (
+            existing_tag.manifest_digest if existing_tag is not None else None
+        )
+        audit_event = "move_tag" if existing_tag is not None else "create_tag"
 
         # Check for the image ID first in a builder (for an in-progress push).
         builder = lookup_manifest_builder(
@@ -92,10 +97,17 @@ def put_tag(namespace_name, repo_name, tag):
         if builder is not None:
             layer = builder.lookup_layer(image_id)
             if layer is not None:
-                commited_tag = builder.commit_tag_and_manifest(tag, layer)
-                if commited_tag is None:
+                committed_tag = builder.commit_tag_and_manifest(tag, layer)
+                if committed_tag is None:
                     abort(400)
 
+                track_and_log(
+                    audit_event,
+                    repository_ref,
+                    tag=tag,
+                    manifest_digest=committed_tag.manifest_digest,
+                    original_manifest_digest=original_manifest_digest,
+                )
                 return make_response("Created", 200)
 
         # Check if there is an existing image we should use (for PUT calls outside of a normal push
@@ -105,18 +117,23 @@ def put_tag(namespace_name, repo_name, tag):
             abort(400)
 
         try:
-            if (
-                registry_model.retarget_tag(
-                    repository_ref, tag, legacy_image, storage, docker_v2_signing_key
-                )
-                is None
-            ):
+            updated_tag = registry_model.retarget_tag(
+                repository_ref, tag, legacy_image, storage, docker_v2_signing_key
+            )
+            if updated_tag is None:
                 abort(400)
         except ImmutableTagException:
             abort(409, f"Tag '{tag}' is immutable and cannot be overwritten")
         except RetargetTagException:
             abort(400)
 
+        track_and_log(
+            audit_event,
+            repository_ref,
+            tag=tag,
+            manifest_digest=updated_tag.manifest_digest,
+            original_manifest_digest=original_manifest_digest,
+        )
         return make_response("Created", 200)
 
     abort(403)

@@ -1,6 +1,7 @@
 import json
 import unittest
 from datetime import datetime
+from socket import gaierror
 from unittest import mock
 
 import pytest
@@ -146,6 +147,72 @@ def docker_registry_manifest_no_digest(url, request):
 
 def docker_registry_blob(url, request):
     return response(200, request=request)
+
+
+WWW_AUTHENTICATE_MALICIOUS_REALM = (
+    'Bearer realm="http://169.254.169.254/evil-token",service="registry.docker.io"'
+)
+
+
+def docker_registry_mock_401_malicious_realm(url, request):
+    headers = {"www-authenticate": WWW_AUTHENTICATE_MALICIOUS_REALM}
+    content = {
+        "errors": [
+            {
+                "code": "UNAUTHORIZED",
+                "message": "authentication required",
+                "detail": None,
+            }
+        ]
+    }
+    return response(401, content, headers, request=request)
+
+
+@urlmatch(netloc=r"(.*\.)?docker\.io")
+def docker_registry_malicious_realm_mock(url, request):
+    if url.netloc == "registry-1.docker.io" and url.path in ("/v2", "/v2/"):
+        return docker_registry_mock_401_malicious_realm(url, request)
+    msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+    return response(404, {"errors": [{"message": msg}]}, request=request)
+
+
+@urlmatch(netloc=r"169\.254\.169\.254")
+def fail_if_realm_contacted(url, request):
+    raise AssertionError(
+        f"Credentials must not be sent to an attacker-controlled realm: {url.netloc}{url.path}"
+    )
+
+
+def docker_registry_mock_401_redirect_realm(url, request):
+    headers = {"www-authenticate": WWW_AUTHENTICATE_BEARER}
+    content = {
+        "errors": [
+            {
+                "code": "UNAUTHORIZED",
+                "message": "authentication required",
+                "detail": None,
+            }
+        ]
+    }
+    return response(401, content, headers, request=request)
+
+
+@urlmatch(netloc=r"(.*\.)?docker\.io")
+def docker_registry_realm_redirects_to_metadata_mock(url, request):
+    if url.netloc == "registry-1.docker.io" and url.path in ("/v2", "/v2/"):
+        return docker_registry_mock_401_redirect_realm(url, request)
+    if url.netloc == "auth.docker.io":
+        # A real token endpoint would never normally redirect; simulate one that does
+        # (e.g. a compromised/malicious auth host behind a CDN, or a 3xx injected on-path).
+        headers = {"Location": "http://169.254.169.254/latest/meta-data/"}
+        return response(302, "", headers, request=request)
+    msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+    return response(404, {"errors": [{"message": msg}]}, request=request)
+
+
+@urlmatch(netloc=r"169\.254\.169\.254")
+def fail_if_redirect_target_contacted(url, request):
+    raise AssertionError(f"Redirect target must never be contacted: {url.netloc}{url.path}")
 
 
 def docker_registry_blob_404(url, request):
@@ -506,3 +573,403 @@ class TestProxySSRFProtection(unittest.TestCase):
             self.assertIsNotNone(proxy.base_url)
         finally:
             app.config["SSRF_ALLOWED_HOSTS"] = original
+
+
+class TestProxyRealmSSRFProtection(unittest.TestCase):
+    """
+    The upstream_registry host is validated once at config time (CVE-2026-32591), but the
+    WWW-Authenticate `realm` used for the token exchange is supplied by the upstream itself,
+    at request time, and must be validated too - otherwise an allowed (or later compromised)
+    upstream can redirect the token request, and our stored Basic Auth credentials, anywhere.
+    """
+
+    def _make_config(self, hostname="docker.io"):
+        return ProxyCacheConfig(
+            upstream_registry=hostname,
+            organization=User(username="cache-org", organization=True),
+        )
+
+    def test_malicious_realm_rejected(self):
+        """A validly-configured upstream must not be able to redirect the token request
+        (and our credentials) to a private/blocked address via `realm`."""
+        config = self._make_config()
+        # Use a repo name not touched by other tests, so this doesn't hit a token
+        # already cached under org/upstream_registry/repo by an earlier test.
+        with HTTMock(fail_if_realm_contacted, docker_registry_malicious_realm_mock):
+            proxy = Proxy(config, "library/realm-ssrf-rejected-test")
+            with pytest.raises(UpstreamRegistryError):
+                proxy._authorize(proxy._credentials())
+        self.assertNotIn("Authorization", proxy._session.headers)
+
+    def test_realm_allowlisted_address_allowed(self):
+        """An explicitly allowlisted realm host should still be followed, matching the
+        existing upstream_registry allowlist behavior. Uses an https realm, since realms
+        must be https unless the upstream itself is configured as insecure."""
+        config = self._make_config()
+        www_auth_https_realm = (
+            'Bearer realm="https://169.254.169.254/token",service="registry.docker.io"'
+        )
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_allowlisted_realm_mock(url, request):
+            if url.netloc == "registry-1.docker.io" and url.path in ("/v2", "/v2/"):
+                headers = {"www-authenticate": www_auth_https_realm}
+                content = {
+                    "errors": [{"code": "UNAUTHORIZED", "message": "authentication required"}]
+                }
+                return response(401, content, headers, request=request)
+            msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+            return response(404, {"errors": [{"message": msg}]}, request=request)
+
+        original = app.config.get("SSRF_ALLOWED_HOSTS", [])
+        app.config["SSRF_ALLOWED_HOSTS"] = ["169.254.169.254/32"]
+        try:
+
+            @urlmatch(netloc=r"169\.254\.169\.254")
+            def allowed_realm_mock(url, request):
+                return docker_auth_mock(url, request)
+
+            with HTTMock(allowed_realm_mock, docker_registry_allowlisted_realm_mock):
+                proxy = Proxy(config, "library/realm-ssrf-allowed-test")
+                proxy._authorize(proxy._credentials())
+            self.assertIn("Authorization", proxy._session.headers)
+        finally:
+            app.config["SSRF_ALLOWED_HOSTS"] = original
+
+    def test_realm_allowlisted_dns_unresolvable_with_proxy_env_allowed(self):
+        """An allowlisted realm host that Quay cannot resolve directly - e.g. an internal
+        auth host (GitLab/Harbor-behind-an-LB style) only reachable through the configured
+        egress proxy - should still be accepted, matching config-time validation of
+        upstream_registry in endpoints/api/organization.py::_validate_upstream_registry.
+        """
+        config = self._make_config()
+        realm_host = "internal-auth.example.corp"
+        www_auth_internal = (
+            f'Bearer realm="https://{realm_host}/token",service="registry.docker.io"'
+        )
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_mock_401_internal_realm(url, request):
+            headers = {"www-authenticate": www_auth_internal}
+            content = {"errors": [{"code": "UNAUTHORIZED", "message": "authentication required"}]}
+            return response(401, content, headers, request=request)
+
+        @urlmatch(netloc=realm_host.replace(".", r"\."))
+        def internal_realm_token_mock(url, request):
+            return docker_auth_mock(url, request)
+
+        def unresolvable_except_safe_default(host, *args, **kwargs):
+            if host == realm_host:
+                raise gaierror(f"simulated unresolvable host: {host}")
+            return [(2, 1, 6, "", ("93.184.216.34", 0))]
+
+        original = app.config.get("SSRF_ALLOWED_HOSTS", [])
+        app.config["SSRF_ALLOWED_HOSTS"] = [realm_host]
+        try:
+            with mock.patch(
+                "util.security.ssrf._getaddrinfo", side_effect=unresolvable_except_safe_default
+            ):
+                with mock.patch(
+                    "proxy.get_environment_proxy_config",
+                    return_value={
+                        "http_proxy": None,
+                        "https_proxy": "http://egress-proxy.local:3128",
+                        "all_proxy": None,
+                        "no_proxy": None,
+                    },
+                ):
+                    with HTTMock(
+                        internal_realm_token_mock, docker_registry_mock_401_internal_realm
+                    ):
+                        proxy = Proxy(config, "library/realm-proxy-env-test")
+                        proxy._authorize(proxy._credentials())
+            self.assertIn("Authorization", proxy._session.headers)
+        finally:
+            app.config["SSRF_ALLOWED_HOSTS"] = original
+
+    def test_realm_redirect_to_private_ip_not_followed(self):
+        """Even a validly-allowed realm (auth.docker.io) must not be able to redirect the
+        token exchange to a private/internal address."""
+        config = self._make_config()
+        with HTTMock(
+            fail_if_redirect_target_contacted, docker_registry_realm_redirects_to_metadata_mock
+        ):
+            proxy = Proxy(config, "library/realm-redirect-test")
+            with pytest.raises(UpstreamRegistryError):
+                proxy._authorize(proxy._credentials())
+        self.assertNotIn("Authorization", proxy._session.headers)
+
+    def test_realm_dns_resolving_to_private_ip_rejected(self):
+        """The realistic attack: a realm hostname (not an IP literal) that resolves to a
+        private address via DNS. SSRF_ALLOWED_HOSTS and the IP blocklist only catch literals
+        and known ranges, not what a hostname happens to resolve to."""
+        config = self._make_config()
+        www_auth_evil_hostname_realm = (
+            'Bearer realm="https://evil.example.com/token",service="registry.docker.io"'
+        )
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_mock_401_evil_hostname_realm(url, request):
+            if url.netloc == "registry-1.docker.io" and url.path in ("/v2", "/v2/"):
+                headers = {"www-authenticate": www_auth_evil_hostname_realm}
+                content = {
+                    "errors": [{"code": "UNAUTHORIZED", "message": "authentication required"}]
+                }
+                return response(401, content, headers, request=request)
+            msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+            return response(404, {"errors": [{"message": msg}]}, request=request)
+
+        @urlmatch(netloc=r"evil\.example\.com")
+        def fail_if_evil_hostname_contacted(url, request):
+            raise AssertionError("A realm resolving to a private IP must never be contacted")
+
+        with mock.patch(
+            "util.security.ssrf._getaddrinfo",
+            return_value=[(2, 1, 6, "", ("10.0.0.5", 0))],
+        ):
+            with HTTMock(
+                fail_if_evil_hostname_contacted, docker_registry_mock_401_evil_hostname_realm
+            ):
+                proxy = Proxy(config, "library/realm-dns-rebind-test")
+                with pytest.raises(UpstreamRegistryError):
+                    proxy._authorize(proxy._credentials())
+        self.assertNotIn("Authorization", proxy._session.headers)
+
+    def test_realm_blocked_hostname_rejected(self):
+        """Known internal-service hostnames must be rejected as a realm regardless of what
+        they resolve to - BLOCKED_HOSTNAMES is checked independent of DNS."""
+        for blocked_host in ("localhost", "kubernetes.default.svc", "metadata.google.internal"):
+            with self.subTest(blocked_host=blocked_host):
+                config = self._make_config()
+                www_auth = f'Bearer realm="https://{blocked_host}/token",service="registry.docker.io"'
+
+                @urlmatch(netloc=r"(.*\.)?docker\.io")
+                def docker_registry_mock_401_blocked_realm(url, request, www_auth=www_auth):
+                    if url.netloc == "registry-1.docker.io" and url.path in ("/v2", "/v2/"):
+                        headers = {"www-authenticate": www_auth}
+                        content = {
+                            "errors": [
+                                {"code": "UNAUTHORIZED", "message": "authentication required"}
+                            ]
+                        }
+                        return response(401, content, headers, request=request)
+                    msg = (
+                        f"Oops, this endpoint isn't mocked. requested "
+                        f"{url.netloc}/{url.path.lstrip('/')}"
+                    )
+                    return response(404, {"errors": [{"message": msg}]}, request=request)
+
+                @urlmatch(netloc=blocked_host.replace(".", r"\."))
+                def fail_if_blocked_host_contacted(url, request, blocked_host=blocked_host):
+                    raise AssertionError(f"blocked hostname must never be contacted: {blocked_host}")
+
+                with HTTMock(fail_if_blocked_host_contacted, docker_registry_mock_401_blocked_realm):
+                    proxy = Proxy(config, f"library/realm-blocked-{blocked_host.replace('.', '-')}")
+                    with pytest.raises(UpstreamRegistryError):
+                        proxy._authorize(proxy._credentials())
+                self.assertNotIn("Authorization", proxy._session.headers)
+
+    def test_realm_non_http_scheme_rejected(self):
+        """A realm using a non-http(s) scheme (e.g. ftp) must be rejected."""
+        config = self._make_config()
+        www_auth_ftp_realm = 'Bearer realm="ftp://auth.docker.io/token",service="registry.docker.io"'
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_mock_401_ftp_realm(url, request):
+            if url.netloc == "registry-1.docker.io" and url.path in ("/v2", "/v2/"):
+                headers = {"www-authenticate": www_auth_ftp_realm}
+                content = {
+                    "errors": [{"code": "UNAUTHORIZED", "message": "authentication required"}]
+                }
+                return response(401, content, headers, request=request)
+            msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+            return response(404, {"errors": [{"message": msg}]}, request=request)
+
+        with HTTMock(docker_registry_mock_401_ftp_realm):
+            proxy = Proxy(config, "library/realm-ftp-scheme-test")
+            with pytest.raises(UpstreamRegistryError):
+                proxy._authorize(proxy._credentials())
+        self.assertNotIn("Authorization", proxy._session.headers)
+
+
+class TestProxyRedirectSSRFProtection(unittest.TestCase):
+    """Every outbound call in Proxy must validate redirect hops against SSRF rules, not just
+    the realm token exchange: the /v2/ probe, manifest, and blob requests can all be
+    redirected by a malicious or compromised upstream."""
+
+    def _make_config(self, hostname="docker.io"):
+        return ProxyCacheConfig(
+            upstream_registry=hostname,
+            organization=User(username="cache-org", organization=True),
+        )
+
+    def test_v2_probe_redirect_to_private_ip_not_followed(self):
+        """A 302 on the /v2/ probe itself (before any auth) must not be followed to a
+        private/internal address."""
+        config = self._make_config()
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_v2_probe_redirects_mock(url, request):
+            if url.netloc == "registry-1.docker.io" and url.path in ("/v2", "/v2/"):
+                headers = {"Location": "http://169.254.169.254/latest/meta-data/"}
+                return response(302, "", headers, request=request)
+            msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+            return response(404, {"errors": [{"message": msg}]}, request=request)
+
+        with HTTMock(fail_if_redirect_target_contacted, docker_registry_v2_probe_redirects_mock):
+            proxy = Proxy(config, "library/v2-probe-redirect-test")
+            with pytest.raises(UpstreamRegistryError):
+                proxy._authorize(proxy._credentials())
+        self.assertNotIn("Authorization", proxy._session.headers)
+
+    def test_manifest_redirect_to_private_ip_not_followed(self):
+        """A manifest request redirected to a private/internal address must not be followed."""
+        config = self._make_config()
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_manifest_redirects_mock(url, request):
+            if url.netloc == "registry-1.docker.io":
+                if url.path in ("/v2", "/v2/"):
+                    return docker_registry_mock_401(url, request)
+                if url.path == f"/v2/library/postgres/manifests/{TAG}":
+                    headers = {"Location": "http://169.254.169.254/latest/meta-data/"}
+                    return response(302, "", headers, request=request)
+            elif url.netloc == "auth.docker.io":
+                return docker_auth_mock(url, request)
+            msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+            return response(404, {"errors": [{"message": msg}]}, request=request)
+
+        with HTTMock(fail_if_redirect_target_contacted, docker_registry_manifest_redirects_mock):
+            proxy = Proxy(config, "library/postgres")
+            with pytest.raises(UpstreamRegistryError):
+                proxy.manifest_exists(image_ref=TAG)
+
+    def test_blob_redirect_to_private_ip_not_followed(self):
+        """A blob request redirected to a private/internal address must not be followed - the
+        worst case, since get_blob's response is streamed straight to the pulling client."""
+        config = self._make_config()
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_blob_redirects_mock(url, request):
+            if url.netloc == "registry-1.docker.io":
+                if url.path in ("/v2", "/v2/"):
+                    return docker_registry_mock_401(url, request)
+                if url.path == f"/v2/library/postgres/blobs/{DIGEST}":
+                    headers = {"Location": "http://169.254.169.254/latest/meta-data/"}
+                    return response(302, "", headers, request=request)
+            elif url.netloc == "auth.docker.io":
+                return docker_auth_mock(url, request)
+            msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+            return response(404, {"errors": [{"message": msg}]}, request=request)
+
+        with HTTMock(fail_if_redirect_target_contacted, docker_registry_blob_redirects_mock):
+            proxy = Proxy(config, "library/postgres")
+            with pytest.raises(UpstreamRegistryError):
+                proxy.get_blob(DIGEST)
+
+    def test_blob_redirect_to_allowed_public_host_followed(self):
+        """The normal path needs its own coverage, not just the blocked case: a blob
+        redirected to an allowed public host (e.g. a CDN) must still be followed, with its
+        body returned, and must not carry the stored bearer token to the new host."""
+        config = self._make_config()
+        cdn_netloc = "cdn.example.com"
+        blob_body = b"blob-bytes"
+        seen_auth = {}
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_blob_redirects_to_cdn_mock(url, request):
+            if url.netloc == "registry-1.docker.io":
+                if url.path in ("/v2", "/v2/"):
+                    return docker_registry_mock_401(url, request)
+                if url.path == f"/v2/library/postgres/blobs/{DIGEST}":
+                    headers = {"Location": f"https://{cdn_netloc}/blobs/{DIGEST}"}
+                    return response(302, "", headers, request=request)
+            elif url.netloc == "auth.docker.io":
+                return docker_auth_mock(url, request)
+            msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+            return response(404, {"errors": [{"message": msg}]}, request=request)
+
+        @urlmatch(netloc=cdn_netloc.replace(".", r"\."))
+        def cdn_blob_mock(url, request):
+            seen_auth["value"] = request.headers.get("Authorization")
+            return response(200, blob_body, request=request)
+
+        with HTTMock(cdn_blob_mock, docker_registry_blob_redirects_to_cdn_mock):
+            proxy = Proxy(config, "library/postgres")
+            resp = proxy.get_blob(DIGEST)
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.content, blob_body)
+        self.assertIsNone(seen_auth["value"])
+
+    def test_blob_redirect_preserves_additional_headers(self):
+        """A Range header set via additional_headers must survive the redirect hop."""
+        config = self._make_config()
+        cdn_netloc = "cdn.example.com"
+        seen_range = {}
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_blob_redirects_to_cdn_mock(url, request):
+            if url.netloc == "registry-1.docker.io":
+                if url.path in ("/v2", "/v2/"):
+                    return docker_registry_mock_401(url, request)
+                if url.path == f"/v2/library/postgres/blobs/{DIGEST}":
+                    headers = {"Location": f"https://{cdn_netloc}/blobs/{DIGEST}"}
+                    return response(302, "", headers, request=request)
+            elif url.netloc == "auth.docker.io":
+                return docker_auth_mock(url, request)
+            msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+            return response(404, {"errors": [{"message": msg}]}, request=request)
+
+        @urlmatch(netloc=cdn_netloc.replace(".", r"\."))
+        def cdn_blob_mock(url, request):
+            seen_range["value"] = request.headers.get("Range")
+            return response(206, b"partial", request=request)
+
+        with HTTMock(cdn_blob_mock, docker_registry_blob_redirects_to_cdn_mock):
+            proxy = Proxy(config, "library/postgres")
+            proxy.get_blob(DIGEST, additional_headers={"Range": "bytes=0-10"})
+
+        self.assertEqual(seen_range["value"], "bytes=0-10")
+
+    def test_blob_redirect_relative_location_resolved(self):
+        """A relative Location (same host, different path) must resolve against the current
+        URL and be followed."""
+        config = self._make_config()
+
+        @urlmatch(netloc=r"(.*\.)?docker\.io")
+        def docker_registry_blob_relative_redirect_mock(url, request):
+            if url.netloc == "registry-1.docker.io":
+                if url.path in ("/v2", "/v2/"):
+                    return docker_registry_mock_401(url, request)
+                if url.path == f"/v2/library/postgres/blobs/{DIGEST}":
+                    headers = {"Location": f"/cdn-cache/blobs/{DIGEST}"}
+                    return response(302, "", headers, request=request)
+                if url.path == f"/cdn-cache/blobs/{DIGEST}":
+                    return response(200, b"relative-blob", request=request)
+            elif url.netloc == "auth.docker.io":
+                return docker_auth_mock(url, request)
+            msg = f"Oops, this endpoint isn't mocked. requested {url.netloc}/{url.path.lstrip('/')}"
+            return response(404, {"errors": [{"message": msg}]}, request=request)
+
+        with HTTMock(docker_registry_blob_relative_redirect_mock):
+            proxy = Proxy(config, "library/postgres")
+            resp = proxy.get_blob(DIGEST)
+
+        self.assertEqual(resp.content, b"relative-blob")
+
+    def test_too_many_redirects_raises(self):
+        """A redirect loop (or a chain longer than MAX_REDIRECTS) must not be followed
+        forever."""
+        config = self._make_config()
+        redirect_netloc = "redirect-loop.example.com"
+
+        @urlmatch(netloc=redirect_netloc.replace(".", r"\."))
+        def redirect_loop_mock(url, request):
+            headers = {"Location": f"https://{redirect_netloc}/next"}
+            return response(302, "", headers, request=request)
+
+        with HTTMock(redirect_loop_mock):
+            proxy = Proxy(config, "library/postgres")
+            with pytest.raises(UpstreamRegistryError):
+                proxy._safe_request(proxy._session.get, f"https://{redirect_netloc}/start")
