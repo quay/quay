@@ -45,6 +45,7 @@ from data.model.repo_mirror import (
     claim_mirror,
     locked_mirror_claim,
     release_mirror,
+    renew_mirror_claim_if_due,
 )
 from data.model.user import retrieve_robot_token
 from data.registry_model import registry_model
@@ -202,6 +203,8 @@ class MirrorCancelledException(Exception):
 
 def _require_mirror_claim(mirror):
     """Stop before starting another write if this worker has lost ownership."""
+    if renew_mirror_claim_if_due(mirror):
+        return
     status = check_repo_mirror_sync_status(mirror)
     if status == RepoMirrorStatus.CANCEL:
         raise MirrorCancelledException
@@ -990,6 +993,7 @@ def copy_filtered_architectures(skopeo, mirror, tag, architecture_filter, verbos
 
     if not manifest_is_list:
         # Inspect image metadata to check architecture against filter
+        _require_mirror_claim(mirror)
         with database.CloseForLongOperation(app.config):
             inspect_result = skopeo.inspect(
                 src_image_tag,

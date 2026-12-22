@@ -1,17 +1,20 @@
 import json
 import logging
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 logger = logging.getLogger(__name__)
 
 import mock
 import pytest
+from freezegun import freeze_time
 
 from data.database import Manifest, RepoMirrorConfig, RepoMirrorStatus
 from data.encryption import DecryptionFailureException
 from data.model.oci.tag import delete_tag
 from data.model.repo_mirror import (
     claim_mirror,
+    get_eligible_mirrors,
     set_architecture_filter,
     update_sync_status_to_cancel,
     update_sync_status_to_sync_now,
@@ -98,6 +101,34 @@ def test_successful_mirror(run_skopeo_mock, initialized_db, app):
     worker._process_mirrors()
 
     assert [] == skopeo_calls
+
+
+def test_progress_keeps_long_mirror_claim(initialized_db, app):
+    """A second worker cannot reclaim a mirror still copying tags after 12 hours."""
+    mirror, _ = create_mirror_repo_robot(["*"])
+    mirror.skopeo_timeout = 4 * 3600
+    mirror.save()
+    tags = ["a", "b", "c", "d", "e"]
+    skopeo = mock.Mock()
+    contenders = []
+
+    with freeze_time(datetime.utcnow()) as clock:
+
+        def copy(*args, **kwargs):
+            clock.tick(delta=timedelta(hours=3))
+            candidate = get_eligible_mirrors().where(RepoMirrorConfig.id == mirror.id).first()
+            if candidate:
+                contenders.append(claim_mirror(candidate))
+            return SkopeoResults(True, [], "copied", "")
+
+        skopeo.copy.side_effect = copy
+        with patch("workers.repomirrorworker.tags_to_mirror", return_value=tags):
+            status = perform_mirror(skopeo, mirror)
+
+    assert not contenders
+    assert skopeo.copy.call_count == len(tags)
+    assert status == RepoMirrorStatus.SUCCESS
+    assert RepoMirrorConfig.get_by_id(mirror.id).sync_expiration_date is None
 
 
 @pytest.mark.parametrize(
@@ -616,6 +647,22 @@ def test_rollback(
     assert [] == skopeo_calls
     assert [] == expected_retarget_tag_calls
     assert [] == expected_delete_calls
+
+
+@pytest.mark.parametrize("operation", ["cleanup", "rollback"])
+def test_tag_mutations_renew_claim(initialized_db, app, operation):
+    """Long cleanup and rollback loops also report progress between tag writes."""
+    mirror, repo = create_mirror_repo_robot(["latest"])
+    owner = claim_mirror(mirror)
+    _create_tag(repo, "old")
+    expiration = owner.sync_expiration_date
+    with freeze_time(expiration - timedelta(hours=1)):
+        if operation == "cleanup":
+            delete_obsolete_tags(owner, ["latest"])
+        else:
+            rollback(owner, since_ms=0)
+        assert alive_tag_names(repo) == []
+        assert RepoMirrorConfig.get_by_id(mirror.id).sync_expiration_date > expiration
 
 
 @pytest.mark.parametrize("operation", ["cleanup", "rollback_delete", "rollback_restore"])
@@ -2069,6 +2116,31 @@ def test_process_mirrors_generic_exception(
 # =============================================================================
 # Tests for copy_filtered_architectures() edge cases
 # =============================================================================
+
+
+def test_filtered_copy_renews_between_architectures(initialized_db, app):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    owner = claim_mirror(mirror)
+    expiration = owner.sync_expiration_date
+    skopeo = mock.Mock()
+    skopeo.inspect_raw.return_value = SkopeoResults(True, [], SAMPLE_MANIFEST_LIST, "")
+    deadlines = []
+    with (
+        freeze_time(expiration - timedelta(hours=7)) as clock,
+        patch.dict("workers.repomirrorworker.app.config", {"FEATURE_SPARSE_INDEX": True}),
+        patch("workers.repomirrorworker.push_sparse_manifest_list", return_value=True),
+    ):
+
+        def copy_digest(*args, **kwargs):
+            deadlines.append(RepoMirrorConfig.get_by_id(mirror.id).sync_expiration_date)
+            clock.tick(delta=timedelta(hours=2))
+            return SkopeoResults(True, [], "copied", "")
+
+        skopeo.copy_by_digest.side_effect = copy_digest
+        result = copy_filtered_architectures(skopeo, owner, "latest", ["amd64", "arm64"])
+
+    assert result.success
+    assert deadlines == [expiration, expiration + timedelta(hours=7)]
 
 
 @pytest.mark.parametrize("restart_at", ["inspect", "digest", "manifest"])

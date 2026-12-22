@@ -119,6 +119,34 @@ def claim_mirror(mirror):
         )
 
 
+def renew_mirror_claim_if_due(mirror):
+    """Extend a progressing worker's claim when half its lifetime remains.
+
+    Return True only when the update confirms ownership. Otherwise the caller
+    must still check the claim before starting another operation.
+    """
+    now = datetime.utcnow()
+    duration = timedelta(seconds=MAX_SYNC_DURATION)
+    if mirror.sync_expiration_date is None or mirror.sync_expiration_date > now + duration / 2:
+        return False
+
+    expiration = now + duration
+    updated = (
+        RepoMirrorConfig.update(sync_expiration_date=expiration)
+        .where(
+            RepoMirrorConfig.id == mirror.id,
+            RepoMirrorConfig.sync_transaction_id == mirror.sync_transaction_id,
+            RepoMirrorConfig.sync_status == RepoMirrorStatus.SYNCING,
+        )
+        .execute()
+    )
+    if not updated:
+        return False
+
+    mirror.sync_expiration_date = expiration
+    return True
+
+
 @contextmanager
 def locked_mirror_claim(mirror):
     """Yield whether this worker still owns the claim, locking it for one tag mutation."""
@@ -129,7 +157,10 @@ def locked_mirror_claim(mirror):
             RepoMirrorConfig.sync_status == RepoMirrorStatus.SYNCING,
         )
         # A takeover updates this row and must wait until the tag write commits.
-        yield db_for_update(claim).first() is not None
+        owned = db_for_update(claim).first() is not None
+        yield owned
+        if owned:
+            renew_mirror_claim_if_due(mirror)
 
 
 def release_mirror(mirror, sync_status):
