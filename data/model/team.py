@@ -330,6 +330,13 @@ def delete_team_user_invite(team, user_obj):
     return True
 
 
+def delete_all_team_invites(team):
+    """
+    Deletes all pending team invites for a provided team.
+    """
+    return TeamMemberInvite.delete().where(TeamMemberInvite.team == team).execute()
+
+
 def lookup_team_invites_by_email(email):
     return TeamMemberInvite.select().where(TeamMemberInvite.email == email)
 

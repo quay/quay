@@ -325,3 +325,63 @@ def test_synced_team_allows_membership_changes_when_team_sync_disabled(app):
                 with client_with_identity("devtable", app) as cl:
                     params = dict(SYNCED_TEAM_PARAMS, membername="devtable")
                     conduct_api_call(cl, TeamMember, "PUT", params, None, 200)
+
+
+def test_team_sync_with_db_backend_removes_pending_invites(app):
+    """
+    Verifies that turning on syncing for a specific team removes pending invites
+    for that team, making them unusable.
+    """
+    oidc = _oidc_service()
+    db_users = DatabaseUsers()
+    auth_object = _auth(db_users, "Database", [oidc])
+
+    inviter = model.user.get_user("devtable")
+    invited = model.user.create_user_noverify(
+        "foobar",
+        "foo@bar.com",
+        email_required=False,
+    )
+    team = model.team.get_organization_team(
+        UNSYNCED_TEAM_PARAMS["orgname"], UNSYNCED_TEAM_PARAMS["teamname"]
+    )
+    other_team = model.team.create_team("other_team", team.organization, "member")
+
+    # send invites
+    user_invite = model.team.add_or_invite_to_team(inviter, team, user_obj=invited)
+    email_invite = model.team.add_or_invite_to_team(inviter, team, email="someone@example.com")
+    other_invite = model.team.add_or_invite_to_team(inviter, other_team, user_obj=invited)
+
+    # create notifications
+    for invite in (user_invite, other_invite):
+        model.notification.create_notification(
+            "org_team_invite", invited, metadata={"code": invite.invite_token}
+        )
+
+    # conduct call
+    with patch("endpoints.api.team.authentication", auth_object):
+        with client_with_identity("devtable", app) as cl:
+            conduct_api_call(
+                cl,
+                OrganizationTeamSyncing,
+                "POST",
+                UNSYNCED_TEAM_PARAMS,
+                {"group_name": "some-oidc-group"},
+            )
+
+    # verify that invites have been removed
+    assert not list(model.team.get_organization_team_member_invites(team.id))
+
+    # the old codes must no longer grant membership
+    for invite in (user_invite, email_invite):
+        with pytest.raises(model.DataModelException):
+            model.team.confirm_team_invite(invite.invite_token, team)
+
+    # invites and notifications for other teams are untouched
+    assert [i.id for i in model.team.get_organization_team_member_invites(other_team.id)] == [
+        other_invite.id
+    ]
+    notifications = list(model.notification.list_notifications(invited, "org_team_invite"))
+    assert [json.loads(n.metadata_json)["code"] for n in notifications] == [
+        other_invite.invite_token
+    ]
