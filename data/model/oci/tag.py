@@ -291,7 +291,10 @@ def list_repository_tag_history(
 
     # Q2: hydrate the manifest columns for the page's tags in a single batched query. The INNER
     # JOIN drops any tag whose manifest row no longer exists, which preserves the drop semantics of
-    # the old single-query form.
+    # the old single-query form. The hydration runs on the primary rather than a read replica: the
+    # primary is at least as current as whatever replica served Q1, so it cannot miss the manifest
+    # of a tag Q1 just returned (a lagging replica could). The query is a bounded batch of primary
+    # key lookups (page_size + 1 rows at most), so the primary cost is negligible.
     hydration_query = (
         Tag.select(
             Tag.id,
@@ -300,16 +303,11 @@ def list_repository_tag_history(
             Manifest.media_type,
             Manifest.layers_compressed_size,
             Manifest.config_media_type,
-            can_use_read_replica=True,
+            can_use_read_replica=False,
         )
         .join(Manifest)
         .where(Tag.id << [tag.id for tag in page_tags])
     )
-    # Pin Q2 to whatever database Q1 resolved to (a read replica, or the primary under a
-    # transaction), so both queries observe the same data. Each Tag.select() otherwise picks a
-    # replica independently, and a lagging replica could miss the manifest of a tag Q1 just
-    # returned, silently dropping it from the page.
-    hydration_query._database = paging_query._database
     manifests_by_tag_id = {tag.id: tag.manifest for tag in hydration_query}
 
     results = []

@@ -22,9 +22,10 @@ from sqlalchemy.engine.reflection import Inspector
 INDEX_NAME = "tag_repository_id_lifetime_start_ms_name_id"
 
 
-def _drop_invalid_index(bind, index_name):
-    """Drop an index if it exists and is marked invalid (e.g. from a failed CONCURRENTLY)."""
-    is_valid = bind.execute(
+def _index_is_valid(bind, index_name):
+    """Returns True if the index exists and is valid, False if it is invalid (e.g. left
+    behind by a failed CREATE INDEX CONCURRENTLY), or None if it does not exist."""
+    return bind.execute(
         sa.text(
             "SELECT i.indisvalid FROM pg_class c "
             "JOIN pg_index i ON i.indexrelid = c.oid "
@@ -32,10 +33,6 @@ def _drop_invalid_index(bind, index_name):
         ),
         {"name": index_name},
     ).scalar()
-    if is_valid is not None and not is_valid:
-        bind.execute(sa.text(f"DROP INDEX IF EXISTS {index_name}"))
-        return True
-    return False
 
 
 def upgrade(op, tables, tester):
@@ -43,14 +40,20 @@ def upgrade(op, tables, tester):
     inspector = Inspector.from_engine(bind)
     tag_indexes = {i["name"] for i in inspector.get_indexes("tag")}
 
-    # Clean up any invalid index left behind by a previously failed CONCURRENTLY attempt,
-    # so the create below rebuilds it instead of silently skipping it.
-    if bind.dialect.name == "postgresql":
-        if INDEX_NAME in tag_indexes and _drop_invalid_index(bind, INDEX_NAME):
-            tag_indexes.discard(INDEX_NAME)
+    # Detect an invalid index left behind by a previously failed CONCURRENTLY attempt, so it
+    # is rebuilt below instead of being skipped by the existence guard.
+    rebuild_invalid = (
+        bind.dialect.name == "postgresql"
+        and INDEX_NAME in tag_indexes
+        and _index_is_valid(bind, INDEX_NAME) is False
+    )
 
-    if INDEX_NAME not in tag_indexes:
+    if rebuild_invalid or INDEX_NAME not in tag_indexes:
         with op.get_context().autocommit_block():
+            if rebuild_invalid:
+                # Drop CONCURRENTLY as well: a plain DROP INDEX would take an ACCESS
+                # EXCLUSIVE lock on the (very large) tag table.
+                bind.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {INDEX_NAME}"))
             op.create_index(
                 INDEX_NAME,
                 "tag",

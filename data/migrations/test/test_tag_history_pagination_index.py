@@ -131,7 +131,8 @@ def test_tag_history_pagination_index_renders_concurrent_mixed_order_pg_ddl():
 
 
 def test_tag_history_pagination_index_rebuilds_invalid_index():
-    """An invalid index left behind by a failed CREATE INDEX CONCURRENTLY must be dropped and
+    """An invalid index left behind by a failed CREATE INDEX CONCURRENTLY must be dropped
+    CONCURRENTLY (a plain DROP INDEX would lock the very table the index protects) and
     recreated, not skipped by the existence guard."""
     out = io.StringIO()
     operations, bind = _offline_pg_operations(out)
@@ -147,7 +148,10 @@ def test_tag_history_pagination_index_rebuilds_invalid_index():
 
     executed = [str(call.args[0].text) for call in bind.execute.call_args_list]
     assert any("indisvalid" in sql for sql in executed)
-    assert any(sql.startswith(f"DROP INDEX IF EXISTS {migration.INDEX_NAME}") for sql in executed)
+    assert any(
+        sql.startswith(f"DROP INDEX CONCURRENTLY IF EXISTS {migration.INDEX_NAME}")
+        for sql in executed
+    )
     assert (
         "CREATE INDEX CONCURRENTLY tag_repository_id_lifetime_start_ms_name_id "
         "ON tag (repository_id, lifetime_start_ms DESC, name, id)" in out.getvalue()
