@@ -12,7 +12,15 @@ from playhouse.test_utils import assert_query_count
 
 from app import storage
 from data import model
-from data.database import ImageStorageLocation, ManifestChild, Repository, Tag, User, db
+from data.database import (
+    ImageStorageLocation,
+    Manifest,
+    ManifestChild,
+    Repository,
+    Tag,
+    User,
+    db,
+)
 from data.model import ImmutableTagException
 from data.model.blob import (
     store_blob_record_and_temp_link,
@@ -58,6 +66,7 @@ from data.model.oci.test.test_oci_manifest import create_manifest_for_testing
 from data.model.repository import create_repository, get_repository
 from data.model.storage import get_layer_path
 from data.model.user import get_user
+from data.text import match_like
 from digest.digest_tools import sha256_digest
 from image.docker.schema2.list import DockerSchema2ManifestListBuilder
 from image.docker.schema2.manifest import DockerSchema2ManifestBuilder
@@ -321,7 +330,8 @@ def test_get_current_tag_with_multiple_expired_tags(initialized_db):
 def test_list_repository_tag_history(namespace_name, repo_name, initialized_db):
     repo = get_repository(namespace_name, repo_name)
 
-    with assert_query_count(1):
+    # Two queries: Q1 pages over the tag table, Q2 hydrates the manifest columns.
+    with assert_query_count(2):
         results, has_more = list_repository_tag_history(repo, 1, 100)
 
     assert results
@@ -336,20 +346,23 @@ def test_list_repository_tag_history(namespace_name, repo_name, initialized_db):
 def test_list_repository_tag_history_with_history(initialized_db):
     repo = get_repository("devtable", "history")
 
-    with assert_query_count(1):
+    # Two queries: Q1 pages over the tag table, Q2 hydrates the manifest columns.
+    with assert_query_count(2):
         results, _ = list_repository_tag_history(repo, 1, 100)
 
     assert len(results) == 2
     assert results[0].lifetime_end_ms is None
     assert results[1].lifetime_end_ms is not None
 
-    with assert_query_count(1):
+    # Two queries: Q1 + Q2.
+    with assert_query_count(2):
         results, _ = list_repository_tag_history(repo, 1, 100, specific_tag_name="latest")
 
     assert len(results) == 2
     assert results[0].lifetime_end_ms is None
     assert results[1].lifetime_end_ms is not None
 
+    # One query: Q1 returns no rows, so the hydration query is skipped.
     with assert_query_count(1):
         results, _ = list_repository_tag_history(repo, 1, 100, specific_tag_name="foobar")
 
@@ -375,10 +388,320 @@ def test_list_repository_tag_history_like_filter_is_literal(initialized_db):
 def test_list_repository_tag_history_all_tags(initialized_db):
     for tag in Tag.select():
         repo = tag.repository
-        with assert_query_count(1):
+        with assert_query_count(2):
             results, _ = list_repository_tag_history(repo, 1, 1000)
 
         assert (tag in results) == (not tag.hidden)
+
+
+def _create_history_tag(
+    repo, name, manifest_id, lifetime_start_ms, lifetime_end_ms=None, hidden=False
+):
+    """Creates a tag row directly, with an explicit start time for deterministic ordering."""
+    return Tag.create(
+        name=name,
+        repository=repo.id,
+        lifetime_start_ms=lifetime_start_ms,
+        lifetime_end_ms=lifetime_end_ms,
+        reversion=False,
+        hidden=hidden,
+        manifest=manifest_id,
+        tag_kind=Tag.tag_kind.get_id("tag"),
+    )
+
+
+def test_list_repository_tag_history_paging_and_has_more_boundary(initialized_db):
+    repo = create_repository("devtable", "newrepo", None)
+    now_ms = get_epoch_timestamp_ms()
+    for i in range(5):
+        manifest, _ = create_manifest_for_testing(repo, differentiation_field=f"paging-{i}")
+        _create_history_tag(repo, f"tag{i}", manifest.id, now_ms - (5 - i) * 1000)
+
+    # Newest first: tag4, tag3, tag2, tag1, tag0.
+    expected_names = ["tag4", "tag3", "tag2", "tag1", "tag0"]
+
+    # Exact boundary: a page size equal to the result count fills one page with no more pages.
+    results, has_more = list_repository_tag_history(repo, 1, 5)
+    assert [tag.name for tag in results] == expected_names
+    assert not has_more
+
+    # A page size one below the result count: the first page is full and has more.
+    results, has_more = list_repository_tag_history(repo, 1, 4)
+    assert [tag.name for tag in results] == expected_names[0:4]
+    assert has_more
+
+    results, has_more = list_repository_tag_history(repo, 2, 4)
+    assert [tag.name for tag in results] == expected_names[4:]
+    assert not has_more
+
+    # Deep pages skip the earlier rows entirely.
+    results, has_more = list_repository_tag_history(repo, 3, 2)
+    assert [tag.name for tag in results] == expected_names[4:]
+    assert not has_more
+
+    # A page entirely past the end is empty and reports no more pages.
+    results, has_more = list_repository_tag_history(repo, 4, 2)
+    assert results == []
+    assert not has_more
+
+    # Manifests are hydrated on every page, in Q1's order.
+    for page in (1, 2, 3):
+        results, _ = list_repository_tag_history(repo, page, 2)
+        for tag in results:
+            assert tag.manifest.id is not None
+            assert tag.manifest.digest is not None
+            assert tag.manifest.layers_compressed_size is not None
+
+
+def test_list_repository_tag_history_alias_tags_never_occupy_page_slots(initialized_db):
+    repo = create_repository("devtable", "newrepo", None)
+    now_ms = get_epoch_timestamp_ms()
+
+    # Three tags with manifests, interleaved (by lifetime_start_ms) with two alias tags that
+    # have no manifest. The old single-query form's INNER JOIN dropped the alias rows while
+    # scanning, so they never took up page slots; Q1's manifest IS NOT NULL filter preserves
+    # that behavior.
+    for i in (0, 2, 4):
+        manifest, _ = create_manifest_for_testing(repo, differentiation_field=f"alias-{i}")
+        _create_history_tag(repo, f"real{i}", manifest.id, now_ms - (5 - i) * 1000)
+
+    for i in (1, 3):
+        _create_history_tag(repo, f"alias{i}", None, now_ms - (5 - i) * 1000)
+
+    # Overall order (newest first): real4, alias3, real2, alias1, real0.
+    results, has_more = list_repository_tag_history(repo, 1, 2)
+    assert [tag.name for tag in results] == ["real4", "real2"]
+    assert has_more
+
+    results, has_more = list_repository_tag_history(repo, 2, 2)
+    assert [tag.name for tag in results] == ["real0"]
+    assert not has_more
+
+    # Paging one tag at a time must also never surface an alias tag.
+    seen = []
+    page = 1
+    while True:
+        results, has_more = list_repository_tag_history(repo, page, 1)
+        if not results:
+            break
+        seen.extend(tag.name for tag in results)
+        page += 1
+        if page > 10:
+            raise AssertionError("Pagination did not terminate")
+
+    assert seen == ["real4", "real2", "real0"]
+
+
+def test_list_repository_tag_history_only_active_tags(initialized_db):
+    repo = create_repository("devtable", "newrepo", None)
+    now_ms = get_epoch_timestamp_ms()
+
+    # tag1 is expired; tag0 and tag2 are alive.
+    _create_history_tag(
+        repo, "tag0", create_manifest_for_testing(repo, "active-0")[0].id, now_ms - 3000
+    )
+    _create_history_tag(
+        repo,
+        "tag1",
+        create_manifest_for_testing(repo, "active-1")[0].id,
+        now_ms - 2000,
+        lifetime_end_ms=now_ms - 1000,
+    )
+    _create_history_tag(
+        repo, "tag2", create_manifest_for_testing(repo, "active-2")[0].id, now_ms - 1000
+    )
+
+    # History mode (the default) returns all visible tags, expired included.
+    results, has_more = list_repository_tag_history(repo, 1, 10, active_tags_only=False)
+    assert [tag.name for tag in results] == ["tag2", "tag1", "tag0"]
+    assert not has_more
+
+    # Active-only mode drops the expired tag.
+    results, has_more = list_repository_tag_history(repo, 1, 10, active_tags_only=True)
+    assert [tag.name for tag in results] == ["tag2", "tag0"]
+    assert not has_more
+
+
+def test_list_repository_tag_history_eq_filter(initialized_db):
+    repo = create_repository("devtable", "newrepo", None)
+    now_ms = get_epoch_timestamp_ms()
+    manifest, _ = create_manifest_for_testing(repo)
+    _create_history_tag(repo, "release_1", manifest.id, now_ms - 2000)
+    _create_history_tag(repo, "releaseX1", manifest.id, now_ms - 1000)
+
+    results, _ = list_repository_tag_history(repo, 1, 100, filter_tag_name="eq:release_1")
+    assert [tag.name for tag in results] == ["release_1"]
+
+    results, _ = list_repository_tag_history(repo, 1, 100, filter_tag_name="eq:unknown")
+    assert results == []
+
+
+def _reference_list_repository_tag_history(
+    repository_id,
+    page,
+    page_size,
+    specific_tag_name=None,
+    active_tags_only=False,
+    since_time_ms=None,
+    filter_tag_name=None,
+):
+    """
+    The old single-query (INNER JOIN) implementation of list_repository_tag_history, kept
+    here as the behavioral reference the two-query (page then hydrate) implementation must
+    match.
+    """
+    query = (
+        Tag.select(
+            Tag,
+            Manifest.id,
+            Manifest.digest,
+            Manifest.media_type,
+            Manifest.layers_compressed_size,
+            Manifest.config_media_type,
+        )
+        .join(Manifest)
+        .where(Tag.repository == repository_id)
+        .order_by(Tag.lifetime_start_ms.desc(), Tag.name)
+        .limit(page_size + 1)
+        .offset(page_size * (page - 1))
+    )
+    if filter_tag_name is not None:
+        operation, value = filter_tag_name.split(":", 1)
+        if operation == "like":
+            query = query.where(match_like(Tag.name, value))
+        elif operation == "eq":
+            query = query.where(Tag.name == value)
+
+    if specific_tag_name is not None:
+        query = query.where(Tag.name == specific_tag_name)
+
+    if since_time_ms is not None:
+        query = query.where(
+            (Tag.lifetime_start_ms > since_time_ms) | (Tag.lifetime_end_ms > since_time_ms)
+        )
+
+    if active_tags_only:
+        query = filter_to_alive_tags(query)
+    else:
+        query = filter_to_visible_tags(query)
+
+    results = list(query)
+    return results[0:page_size], len(results) > page_size
+
+
+def _tag_rows(tags):
+    """Reduces tags to the rows visible in the API response, for comparisons."""
+    return [(tag.id, tag.name, tag.manifest.id, tag.manifest.digest) for tag in tags]
+
+
+def test_list_repository_tag_history_matches_single_query_reference(initialized_db):
+    repo = create_repository("devtable", "newrepo", None)
+    now_ms = get_epoch_timestamp_ms()
+    manifest_ids = [
+        create_manifest_for_testing(repo, differentiation_field=f"ref-{i}")[0].id for i in range(4)
+    ]
+
+    # A mix of tag shapes: alive, expired, hidden, alias (NULL manifest), tags sharing a
+    # manifest, and a lifetime_start_ms tie between a visible and a hidden tag.
+    _create_history_tag(repo, "alpha", manifest_ids[0], now_ms - 1000)
+    _create_history_tag(repo, "beta", manifest_ids[1], now_ms - 2000, lifetime_end_ms=now_ms - 1500)
+    _create_history_tag(repo, "gamma", manifest_ids[2], now_ms - 3000, hidden=True)
+    _create_history_tag(repo, "delta", manifest_ids[0], now_ms - 3000)
+    _create_history_tag(repo, "epsilon", None, now_ms - 4000)
+    _create_history_tag(repo, "zeta", manifest_ids[3], now_ms - 5000)
+
+    filter_variants = (
+        {},
+        {"active_tags_only": True},
+        {"specific_tag_name": "alpha"},
+        {"specific_tag_name": "missing"},
+        {"filter_tag_name": "like:a"},
+        {"filter_tag_name": "like:e"},
+        {"filter_tag_name": "eq:alpha"},
+        {"since_time_ms": now_ms - 3500},
+        {"since_time_ms": now_ms - 500},
+    )
+
+    for page_size in (1, 2, 3):
+        for page in range(1, 9):
+            for filters in filter_variants:
+                expected, expected_has_more = _reference_list_repository_tag_history(
+                    repo, page, page_size, **filters
+                )
+                actual, actual_has_more = list_repository_tag_history(
+                    repo, page, page_size, **filters
+                )
+
+                assert _tag_rows(actual) == _tag_rows(expected), (page_size, page, filters)
+                assert actual_has_more == expected_has_more, (page_size, page, filters)
+
+
+def test_list_repository_tag_history_drops_tag_with_deleted_manifest_after_paging(initialized_db):
+    """
+    Pins the residual cross-statement race of the two-query implementation: Q1 and Q2 are
+    separate snapshots, so a tag (and its manifest, held together by
+    fk_tag_manifest_id_manifest) deleted between them is dropped after having occupied a
+    page slot, and the affected page holds fewer than `page_size` tags. The page
+    boundaries themselves are unchanged: the lookahead row is never promoted into a
+    shortened page (so no row is returned twice), `has_more` comes from Q1's window (so a
+    dropped row cannot terminate pagination early), and walking all pages reaches every
+    remaining tag. The race affects active mode as much as history mode; the test
+    constructs the state by deleting a manifest with the FK constraint disabled, purely as
+    a shortcut for "deleted between Q1 and Q2".
+    """
+    repo = create_repository("devtable", "newrepo", None)
+    now_ms = get_epoch_timestamp_ms()
+    manifests = [
+        create_manifest_for_testing(repo, differentiation_field=f"gc-{i}")[0] for i in range(5)
+    ]
+
+    # Order (newest first): tag4, tag3, tag2, tag1, tag0.
+    for i in range(5):
+        _create_history_tag(repo, f"tag{i}", manifests[i].id, now_ms - (5 - i) * 1000)
+
+    # Simulate GC deleting the manifest that tag2 references, bypassing the FK constraint.
+    is_sqlite = "sqlite" in type(db.obj).__name__.lower()
+    if is_sqlite:
+        db.execute_sql("PRAGMA foreign_keys = OFF")
+    else:
+        db.execute_sql("SET session_replication_role = 'replica'")
+    try:
+        Manifest.delete().where(Manifest.id == manifests[2].id).execute()
+    finally:
+        if is_sqlite:
+            db.execute_sql("PRAGMA foreign_keys = ON")
+        else:
+            db.execute_sql("SET session_replication_role = 'origin'")
+
+    # Page 1 (window: tag4, tag3, tag2): tag2 is dropped after having occupied a slot, so the
+    # page is short, but has_more stays true because Q1 saw page_size + 1 candidates.
+    results, has_more = list_repository_tag_history(repo, 1, 2)
+    assert [tag.name for tag in results] == ["tag4", "tag3"]
+    assert has_more
+
+    # Walking the remaining pages reaches every remaining tag; tag3 may repeat around the
+    # dropped slot, which is the residual cost of offset pagination with post-paging drops.
+    seen = [tag.name for tag in results]
+    page = 2
+    while True:
+        results, has_more = list_repository_tag_history(repo, page, 2)
+        if not results:
+            assert not has_more
+            break
+        seen.extend(tag.name for tag in results)
+        page += 1
+        if page > 10:
+            raise AssertionError("Pagination did not terminate")
+
+    assert set(seen) == {"tag4", "tag3", "tag1", "tag0"}
+    assert "tag2" not in seen
+    # The lookahead row is never promoted into a shortened page, so no row repeats.
+    assert len(seen) == len(set(seen))
+
+    # The race affects active mode too: the deleted row is dropped there as well.
+    results, has_more = list_repository_tag_history(repo, 1, 10, active_tags_only=True)
+    assert [tag.name for tag in results] == ["tag4", "tag3", "tag1", "tag0"]
+    assert not has_more
 
 
 @pytest.mark.parametrize(

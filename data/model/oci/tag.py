@@ -242,19 +242,19 @@ def list_repository_tag_history(
     further filtered to newer than that date.
 
     Note that the returned Manifest will not contain the manifest contents.
+
+    The tags are fetched in two queries: a first query pages over the `tag` table only (no join),
+    and a second query hydrates the manifest columns for the tags of the requested page. The old
+    single-query form joined `tag` with `manifest` while scanning *every* skipped row for deep
+    `page` values, which made the endpoint arbitrarily slow as the offset grew.
     """
-    query = (
-        Tag.select(
-            Tag,
-            Manifest.id,
-            Manifest.digest,
-            Manifest.media_type,
-            Manifest.layers_compressed_size,
-            Manifest.config_media_type,
-            can_use_read_replica=True,
-        )
-        .join(Manifest)
+    # Q1: page over the tag table only. The `manifest IS NOT NULL` filter preserves the INNER JOIN
+    # semantics of the old single-query form, under which alias tags (nullable manifest FK) never
+    # occupied page slots.
+    paging_query = (
+        Tag.select(Tag, can_use_read_replica=True)
         .where(Tag.repository == repository_id)
+        .where(Tag.manifest.is_null(False))
         .order_by(Tag.lifetime_start_ms.desc(), Tag.name)
         .limit(page_size + 1)
         .offset(page_size * (page - 1))
@@ -263,9 +263,9 @@ def list_repository_tag_history(
         if filter_tag_name is not None:
             operation, value = filter_tag_name.split(":", 1)
             if operation == "like":
-                query = query.where(match_like(Tag.name, value))
+                paging_query = paging_query.where(match_like(Tag.name, value))
             elif operation == "eq":
-                query = query.where(Tag.name == value)
+                paging_query = paging_query.where(Tag.name == value)
     except ValueError:
         raise ValueError(
             "Unsupported syntax for filter_tag_name. Expected <operation>:<tag_name> where <operation>"
@@ -273,21 +273,72 @@ def list_repository_tag_history(
         )
 
     if specific_tag_name is not None:
-        query = query.where(Tag.name == specific_tag_name)
+        paging_query = paging_query.where(Tag.name == specific_tag_name)
 
     if since_time_ms is not None:
-        query = query.where(
+        paging_query = paging_query.where(
             (Tag.lifetime_start_ms > since_time_ms) | (Tag.lifetime_end_ms > since_time_ms)
         )
 
     if active_tags_only:
-        query = filter_to_alive_tags(query)
+        paging_query = filter_to_alive_tags(paging_query)
     else:
-        query = filter_to_visible_tags(query)
+        paging_query = filter_to_visible_tags(paging_query)
 
-    results = list(query)
+    page_tags = list(paging_query)
+    if not page_tags:
+        return [], False
 
-    return results[0:page_size], len(results) > page_size
+    # Only the first `page_size` tags of Q1's window can be returned; the lookahead row (if
+    # any) exists solely to mark the page boundary and must never be promoted into a page
+    # whose earlier row was dropped, or the next page would return it a second time.
+    returnable_tags = page_tags[0:page_size]
+
+    # Q2: hydrate the manifest columns for the returnable tags in a single batched query. The
+    # INNER JOIN drops any tag whose manifest row no longer exists, which preserves the drop
+    # semantics of the old single-query form. The hydration runs on the primary rather than a
+    # read replica: the primary is at least as current as whatever replica served Q1, so it
+    # cannot miss the manifest of a tag Q1 just returned (a lagging replica could). The query
+    # is a bounded batch of primary key lookups (page_size rows at most), so the primary cost
+    # is negligible.
+    hydration_query = (
+        Tag.select(
+            Tag.id,
+            Manifest.id,
+            Manifest.digest,
+            Manifest.media_type,
+            Manifest.layers_compressed_size,
+            Manifest.config_media_type,
+            can_use_read_replica=False,
+        )
+        .join(Manifest)
+        .where(Tag.id << [tag.id for tag in returnable_tags])
+    )
+    manifests_by_tag_id = {tag.id: tag.manifest for tag in hydration_query}
+
+    results = []
+    for tag in returnable_tags:
+        manifest = manifests_by_tag_id.get(tag.id)
+        if manifest is None:
+            # Residual cross-statement race: Q1 and Q2 are separate snapshots. A tag and its
+            # manifest (held together by fk_tag_manifest_id_manifest) can be deleted between
+            # them — for example by GC or a mirror rollback — so a row Q1 saw is gone by Q2 and
+            # is dropped here after having occupied a page slot. Q2 reads the primary, so this
+            # only happens for rows deleted outright, never merely because of read-replica lag.
+            # The old single query saw one snapshot and never dropped a row mid-page; here the
+            # affected page is short one row, but the page boundary is unchanged: the next page
+            # starts at the same offset, no row is returned twice, and walking the pages reaches
+            # every remaining tag. This affects history and active mode alike, and is rare: it
+            # requires a delete between two queries issued back to back.
+            continue
+
+        tag.manifest = manifest
+        results.append(tag)
+
+    # has_more comes from Q1's page window rather than the post-hydration count, so dropping
+    # a row cannot terminate pagination early: a short history page still reports has_more
+    # when Q1 saw page_size + 1 candidates, and the next page follows at the same offset.
+    return results, len(page_tags) > page_size
 
 
 def find_matching_tag(repository_id, tag_names, tag_kinds=None):

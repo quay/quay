@@ -94,12 +94,14 @@ def test_move_tag(manifest_exists, test_tag, expected_status, app):
 @pytest.mark.parametrize(
     "repo_namespace, repo_name, query_count",
     [
-        ("devtable", "simple", 7),  # +2 cosign signature lookup; +2 json convert
-        ("devtable", "history", 7),
-        ("devtable", "complex", 7),
-        ("devtable", "gargantuan", 7),
-        ("buynlarge", "orgrepo", 7),  # +2 permissions (UNION); +2 cosign
-        ("buynlarge", "anotherorgrepo", 7),
+        # +1 page-then-hydrate tag history; +2 cosign signature lookup; +2 json convert
+        ("devtable", "simple", 8),
+        ("devtable", "history", 8),
+        ("devtable", "complex", 8),
+        ("devtable", "gargantuan", 8),
+        # +2 permissions (UNION); +2 cosign
+        ("buynlarge", "orgrepo", 8),
+        ("buynlarge", "anotherorgrepo", 8),
     ],
 )
 def test_list_repo_tags(repo_namespace, repo_name, query_count, app):
@@ -119,7 +121,7 @@ def test_list_repo_tags(repo_namespace, repo_name, query_count, app):
 @pytest.mark.parametrize(
     "repo_namespace, repo_name, query_count",
     [
-        ("devtable", "gargantuan", 7),
+        ("devtable", "gargantuan", 8),
     ],
 )
 def test_list_repo_tags_filter(repo_namespace, repo_name, query_count, app):
