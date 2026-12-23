@@ -324,6 +324,19 @@ class OrganizationTeamSyncing(ApiResource):
                 # via the OIDC group
                 model.team.delete_all_team_members(team)
 
+                # also delete all invites for the specific team, as membership is
+                # now OIDC governed.
+                for invite in model.team.get_organization_team_member_invites(team.id):
+                    if invite.user:
+                        # remove notifications for each invite so they become unusable
+                        model.notification.delete_matching_notifications(
+                            invite.user,
+                            "org_team_invite",
+                            code=invite.invite_token,
+                        )
+
+                model.team.delete_all_team_invites(team)
+
             return team_view(orgname, team)
 
         raise Unauthorized()
