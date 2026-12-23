@@ -220,6 +220,48 @@ def test_non_integral_artifact_counts_raise_unavailable(value):
         spam_ingress.BayesianSpamClassifier(_artifact(spam_token_total=value))
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"spam_prior": float("nan")},
+        {"spam_prior": float("inf")},
+        {"ham_prior": float("nan")},
+        {"ham_prior": -1},
+        {"smoothing": True},
+        {"smoothing": float("nan")},
+        {"ingress_threshold": float("nan")},
+        {"ingress_threshold": float("inf")},
+        {"ingress_threshold": 1.5},
+        {"ingress_thresholds": {"public": float("inf")}},
+        {"ingress_thresholds": {"public": True}},
+        {"ingress_thresholds": {"public": 1.5}},
+        # Ints beyond the float range overflow math.isfinite; they must be
+        # rejected as invalid rather than raising OverflowError.
+        {"spam_prior": 10**400},
+        {"ingress_threshold": 10**400},
+        {"ingress_thresholds": {"public": 10**400}},
+        {"token_spam_counts": {"casino": 10**400}},
+        {"spam_token_total": 10**400},
+        {"ham_token_total": 10**400},
+        {"vocabulary_size": 10**400},
+        # Finite-but-oversized values that overflow the normalization
+        # denominators to infinity.
+        {"smoothing": 1e308},
+        # A finite huge count plus a finite huge smoothing overflows the
+        # per-token numerator to infinity (which would produce NaN scores),
+        # while the denominators stay finite.
+        {"token_spam_counts": {"casino": 1.7e308}, "smoothing": 8.9e307},
+        {"token_ham_counts": {"project": 1.7e308}, "smoothing": 8.9e307},
+        # A token count above its class total is logically inconsistent.
+        {"token_spam_counts": {"casino": 101}},
+        {"token_ham_counts": {"project": 101}},
+    ],
+)
+def test_non_finite_or_out_of_range_numeric_config_raises_unavailable(overrides):
+    with pytest.raises(spam_ingress.SpamIngressUnavailable):
+        spam_ingress.BayesianSpamClassifier(_artifact(**overrides))
+
+
 def test_high_scoring_description_without_hyperlink_is_allowed():
     context = spam_ingress.SpamIngressContext(
         namespace="devtable",

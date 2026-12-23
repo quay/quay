@@ -2018,8 +2018,18 @@ CONFIG_SCHEMA = {
         },
         "SPAM_DETECTION_CLASSIFIER_SHA256": {
             "type": ["string", "null"],
-            "description": "Optional SHA-256 checksum for the local spam classifier artifact.",
+            "description": "Optional SHA-256 checksum pin for the spam classifier artifact. When SPAM_DETECTION_CLASSIFIER_S3_URI is also set, the pin is applied to downloaded artifacts before they replace the cache: a promoted artifact whose checksum differs from the pin is rejected and the previous cache is retained, so changing the model also requires updating or removing this pin. To rotate safely, remove the pin first, promote the new artifact, wait for the refresh interval, then set the new pin.",
             "x-example": "a3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        },
+        "SPAM_DETECTION_CLASSIFIER_S3_URI": {
+            "type": ["string", "null"],
+            "description": "Optional s3://bucket/key URI of the promoted spam classifier artifact. When set, Quay keeps a local cache refreshed from this object instead of relying on an in-image artifact. The object must have a matching .sha256 checksum file. Authentication uses boto3's default credential chain, so pods can use short-lived credentials such as IRSA web identity tokens. Defaults to null.",
+            "x-example": "s3://service-tool-spam-detection-artifacts/spam-detection/promoted/classifier.json",
+        },
+        "SPAM_DETECTION_CLASSIFIER_S3_REGION": {
+            "type": "string",
+            "description": "AWS region used to read SPAM_DETECTION_CLASSIFIER_S3_URI. Defaults to us-east-1.",
+            "x-example": "us-east-1",
         },
         "MANIFESTS_ENDPOINT_READ_TIMEOUT": {
             "type": "string",
