@@ -641,11 +641,11 @@ def test_list_repository_tag_history_drops_tag_with_deleted_manifest_after_pagin
     Pins the documented history-mode caveat of the two-query implementation: a tag whose
     manifest row was deleted (for example, garbage collected while still referenced in
     history mode) is dropped *after* having occupied a page slot, so its page holds fewer
-    than `page_size` tags, and a row can repeat across the page boundary that follows the
-    dropped slot. `has_more` is derived from Q1's page window rather than the post-drop
-    count, so a dropped row cannot terminate pagination early: walking all pages still
-    reaches every remaining tag. Alive tags always have manifests, so the onlyActiveTags
-    path is unaffected.
+    than `page_size` tags. The page boundaries themselves are unchanged: the lookahead row
+    is never promoted into a shortened page (so no row is returned twice), `has_more` comes
+    from Q1's window (so a dropped row cannot terminate pagination early), and walking all
+    pages reaches every remaining tag. Alive tags always have manifests, so the
+    onlyActiveTags path is unaffected.
     """
     repo = create_repository("devtable", "newrepo", None)
     now_ms = get_epoch_timestamp_ms()
@@ -693,6 +693,8 @@ def test_list_repository_tag_history_drops_tag_with_deleted_manifest_after_pagin
 
     assert set(seen) == {"tag4", "tag3", "tag1", "tag0"}
     assert "tag2" not in seen
+    # The lookahead row is never promoted into a shortened page, so no row repeats.
+    assert len(seen) == len(set(seen))
 
     # Active-only mode is unaffected: alive tags always have a manifest.
     results, has_more = list_repository_tag_history(repo, 1, 10, active_tags_only=True)

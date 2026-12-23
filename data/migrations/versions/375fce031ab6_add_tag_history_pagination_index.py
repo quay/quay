@@ -24,12 +24,17 @@ INDEX_NAME = "tag_repository_id_lifetime_start_ms_name_id"
 
 def _index_is_valid(bind, index_name):
     """Returns True if the index exists and is valid, False if it is invalid (e.g. left
-    behind by a failed CREATE INDEX CONCURRENTLY), or None if it does not exist."""
+    behind by a failed CREATE INDEX CONCURRENTLY), or None if it does not exist.
+
+    The lookup is scoped to the visible ``tag`` table via a regclass cast (which resolves
+    through the search path, like the Inspector and unqualified DDL do) so same-named
+    indexes in other schemas cannot affect the result.
+    """
     return bind.execute(
         sa.text(
             "SELECT i.indisvalid FROM pg_class c "
             "JOIN pg_index i ON i.indexrelid = c.oid "
-            "WHERE c.relname = :name"
+            "WHERE c.relname = :name AND i.indrelid = 'tag'::regclass"
         ),
         {"name": index_name},
     ).scalar()
