@@ -9,9 +9,11 @@ import hmac
 import json
 import logging
 import os.path
+import re
 import string
 import sys
 from collections import namedtuple
+from datetime import datetime, timedelta, timezone
 from hashlib import sha1
 from io import BytesIO, IOBase
 from random import SystemRandom
@@ -22,7 +24,7 @@ from uuid import uuid4
 from cachetools.func import lru_cache
 from swiftclient.client import ClientException, Connection, ReadableToIterable
 
-from storage.basestorage import BaseStorage
+from storage.basestorage import _EXPORTED_LOG_FILENAME_RE, _UUID_RE, BaseStorage
 from util.registry import filelike
 from util.registry.generatorfile import GeneratorFile
 
@@ -120,6 +122,22 @@ class SwiftStorage(BaseStorage):
             return obj
         except ClientException as ex:
             logger.exception("Could not get object at path %s: %s", path, ex)
+            raise IOError("Path %s not found" % path)
+
+    def _list_content(self, path):
+        """
+        Lists all files under a specified path.
+        """
+        path = self._normalize_path(path)
+        if path:
+            path = path + "/"
+        try:
+            _, obj = self._get_connection().get_container(
+                self._swift_container, prefix=path, full_listing=True
+            )
+            return obj
+        except ClientException as ex:
+            logger.exception("Could not list objects at path %s: %s", path, ex)
             raise IOError("Path %s not found" % path)
 
     def _put_object(
@@ -547,3 +565,80 @@ class SwiftStorage(BaseStorage):
         )
         with self.stream_read_file(path) as fp:
             destination.stream_write(path, fp)
+
+    def _delete_manifest_segments(self, object_name):
+        """
+        Deletes the segments of a Dynamic Large Object, leaving its manifest in place. Expects the
+        full object name, as returned by a container listing. Does nothing if the object is not
+        segmented. Raises a ClientException if a segment could not be deleted.
+        """
+        headers = self._get_connection().head_object(self._swift_container, object_name) or {}
+        object_manifest = headers.get("x-object-manifest", headers.get("X-Object-Manifest"))
+        if object_manifest is None:
+            return
+
+        container_name, _, prefix_path = object_manifest.partition("/")
+        # Everything under the prefix gets deleted, so only accept what complete_chunked_upload writes.
+        segments_root = self._normalize_path(_SEGMENT_DIRECTORY) + "/"
+        upload_id = prefix_path.removeprefix(segments_root)
+        if (
+            container_name != self._swift_container
+            or not prefix_path.startswith(segments_root)
+            or not re.fullmatch(_UUID_RE, upload_id)
+        ):
+            raise ClientException("Unexpected manifest %s on %s" % (object_manifest, object_name))
+
+        _, segments = self._get_connection().get_container(
+            self._swift_container, prefix=prefix_path + "/", full_listing=True
+        )
+        for segment in segments:
+            try:
+                self._get_connection().delete_object(self._swift_container, segment["name"])
+            except ClientException as ex:
+                # Already deleted.
+                if ex.http_status != 404:
+                    raise
+
+    def clean_exported_action_logs(self, deletion_date_threshold, log_path):
+        """
+        Lists and deletes all exported log files which are older than the
+        defined threshold (defaults to 1 hour).
+        """
+        cutoff = datetime.now(timezone.utc) - deletion_date_threshold
+        obj_list = []
+
+        # add trailing slash to the end of the path
+        if not log_path.endswith("/"):
+            log_path = log_path + "/"
+
+        try:
+            obj_list = self._list_content(log_path)
+        except IOError:
+            logger.debug(
+                "Could not fetch content under provided path %s, skipping cleanup", log_path
+            )
+            return
+
+        for obj in obj_list:
+            filename = obj["name"].split("/")[-1]
+            try:
+                last_modified = datetime.fromisoformat(obj["last_modified"]).replace(
+                    tzinfo=timezone.utc
+                )
+            except (KeyError, ValueError) as e:
+                logger.debug("Skipping file %s due to unparseable time format: %s", obj["name"], e)
+                continue
+            if last_modified <= cutoff and _EXPORTED_LOG_FILENAME_RE.fullmatch(filename):
+                try:
+                    # Segments go first: if any deletion fails, the manifest is still there for the
+                    # next run to find the remaining segments.
+                    self._delete_manifest_segments(obj["name"])
+                    self._get_connection().delete_object(self._swift_container, obj["name"])
+                    logger.debug("Expired exported log deleted from %s: %s", log_path, filename)
+                except ClientException as e:
+                    logger.exception(
+                        "Got exception while deleting blob %s in folder %s: %s",
+                        filename,
+                        log_path,
+                        e,
+                    )
