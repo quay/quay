@@ -638,14 +638,16 @@ def test_list_repository_tag_history_matches_single_query_reference(initialized_
 
 def test_list_repository_tag_history_drops_tag_with_deleted_manifest_after_paging(initialized_db):
     """
-    Pins the documented history-mode caveat of the two-query implementation: a tag whose
-    manifest row was deleted (for example, garbage collected while still referenced in
-    history mode) is dropped *after* having occupied a page slot, so its page holds fewer
-    than `page_size` tags. The page boundaries themselves are unchanged: the lookahead row
-    is never promoted into a shortened page (so no row is returned twice), `has_more` comes
-    from Q1's window (so a dropped row cannot terminate pagination early), and walking all
-    pages reaches every remaining tag. Alive tags always have manifests, so the
-    onlyActiveTags path is unaffected.
+    Pins the residual cross-statement race of the two-query implementation: Q1 and Q2 are
+    separate snapshots, so a tag (and its manifest, held together by
+    fk_tag_manifest_id_manifest) deleted between them is dropped after having occupied a
+    page slot, and the affected page holds fewer than `page_size` tags. The page
+    boundaries themselves are unchanged: the lookahead row is never promoted into a
+    shortened page (so no row is returned twice), `has_more` comes from Q1's window (so a
+    dropped row cannot terminate pagination early), and walking all pages reaches every
+    remaining tag. The race affects active mode as much as history mode; the test
+    constructs the state by deleting a manifest with the FK constraint disabled, purely as
+    a shortcut for "deleted between Q1 and Q2".
     """
     repo = create_repository("devtable", "newrepo", None)
     now_ms = get_epoch_timestamp_ms()
@@ -696,7 +698,7 @@ def test_list_repository_tag_history_drops_tag_with_deleted_manifest_after_pagin
     # The lookahead row is never promoted into a shortened page, so no row repeats.
     assert len(seen) == len(set(seen))
 
-    # Active-only mode is unaffected: alive tags always have a manifest.
+    # The race affects active mode too: the deleted row is dropped there as well.
     results, has_more = list_repository_tag_history(repo, 1, 10, active_tags_only=True)
     assert [tag.name for tag in results] == ["tag4", "tag3", "tag1", "tag0"]
     assert not has_more

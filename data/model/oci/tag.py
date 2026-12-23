@@ -320,14 +320,16 @@ def list_repository_tag_history(
     for tag in returnable_tags:
         manifest = manifests_by_tag_id.get(tag.id)
         if manifest is None:
-            # Residual edge case: the tag's manifest row no longer exists (for example,
-            # garbage collected while still referenced in history mode). The old
-            # single-query form dropped such rows while paging, so they never occupied a
-            # page slot; here the row is dropped after having occupied one, so a
-            # history-mode page can hold fewer than `page_size` tags. The page boundary
-            # itself is unchanged: the next page starts at the same offset, no row is
-            # returned twice, and walking the pages reaches every remaining tag. Alive tags
-            # always have a manifest, so the `onlyActiveTags=true` path is unaffected.
+            # Residual cross-statement race: Q1 and Q2 are separate snapshots. A tag and its
+            # manifest (held together by fk_tag_manifest_id_manifest) can be deleted between
+            # them — for example by GC or a mirror rollback — so a row Q1 saw is gone by Q2 and
+            # is dropped here after having occupied a page slot. Q2 reads the primary, so this
+            # only happens for rows deleted outright, never merely because of read-replica lag.
+            # The old single query saw one snapshot and never dropped a row mid-page; here the
+            # affected page is short one row, but the page boundary is unchanged: the next page
+            # starts at the same offset, no row is returned twice, and walking the pages reaches
+            # every remaining tag. This affects history and active mode alike, and is rare: it
+            # requires a delete between two queries issued back to back.
             continue
 
         tag.manifest = manifest
