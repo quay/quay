@@ -19,6 +19,7 @@ from test.fixtures import *
 from test.registry.fixtures import *
 from test.registry.liveserverfixture import *
 from test.registry.protocol_fixtures import *
+from test.registry.protocol_v1 import V1Protocol
 from test.registry.protocols import (
     Failures,
     Image,
@@ -444,6 +445,7 @@ def test_push_pull_logging(
     registry_server_executor,
 ):
     """Test: Basic push and pull, ensuring that logs are added for each operation."""
+    is_v1_push = isinstance(pusher, V1Protocol)
 
     with FeatureFlagValue(
         "DISABLE_PULL_LOGS_FOR_FREE_NAMESPACES",
@@ -487,13 +489,25 @@ def test_push_pull_logging(
         api_caller.conduct_auth("devtable", "password")
 
         result = api_caller.get("/api/v1/repository/%s/newrepo/logs" % namespace)
-        logs = result.json()["logs"]
+        all_logs = result.json()["logs"]
+
+        # v1 pushes also log the creation of every tag.
+        created_tags = {log["metadata"]["tag"] for log in all_logs if log["kind"] == "create_tag"}
+        assert created_tags == ({"latest", "anothertag"} if is_v1_push else set())
+
+        logs = [log for log in all_logs if log["kind"] != "create_tag"]
+
         assert len(logs) == 2
         assert logs[0]["kind"] == "push_repo"
         assert logs[0]["metadata"]["namespace"] == namespace
         assert logs[0]["metadata"]["repo"] == "newrepo"
 
-        if expected_performer is not None:
+        if is_v1_push and credentials[0] == "$oauthtoken":
+            # v1 pushes run under a signed grant, which leaves out the user when the
+            # credentials are scoped (CVE-2026-125930), so no performer is logged.
+            assert "performer" not in logs[0]
+
+        elif expected_performer is not None:
             assert logs[0]["performer"]["name"] == expected_performer
 
         # Pull the repository to verify.
@@ -508,7 +522,7 @@ def test_push_pull_logging(
 
         # Check the logs for the pull if applicable.
         result = api_caller.get("/api/v1/repository/%s/newrepo/logs" % namespace)
-        logs = result.json()["logs"]
+        logs = [log for log in result.json()["logs"] if log["kind"] != "create_tag"]
 
         if not disable_pull_logs or not is_public_namespace:
             assert len(logs) == 3
