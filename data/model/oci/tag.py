@@ -305,24 +305,32 @@ def list_repository_tag_history(
         .join(Manifest)
         .where(Tag.id << [tag.id for tag in page_tags])
     )
+    # Pin Q2 to whatever database Q1 resolved to (a read replica, or the primary under a
+    # transaction), so both queries observe the same data. Each Tag.select() otherwise picks a
+    # replica independently, and a lagging replica could miss the manifest of a tag Q1 just
+    # returned, silently dropping it from the page.
+    hydration_query._database = paging_query._database
     manifests_by_tag_id = {tag.id: tag.manifest for tag in hydration_query}
 
     results = []
     for tag in page_tags:
         manifest = manifests_by_tag_id.get(tag.id)
         if manifest is None:
-            # Residual edge case: the tag's manifest row disappeared between Q1 and Q2 (for
-            # example, a manifest garbage collected while still referenced in history mode).
-            # The old single-query form dropped such rows while paging, so they never occupied a
-            # page slot; here the row is dropped after having occupied one, so a history-mode page
-            # can hold fewer than `page_size` tags (and `has_more` can differ around it). Alive
-            # tags always have a manifest, so the `onlyActiveTags=true` path is unaffected.
+            # Residual edge case: the tag's manifest row no longer exists (for example, garbage
+            # collected while still referenced in history mode). The old single-query form dropped
+            # such rows while paging, so they never occupied a page slot; here the row is dropped
+            # after having occupied one, so a history-mode page can hold fewer than `page_size`
+            # tags, and the following page can repeat a row around the dropped one. Alive tags
+            # always have a manifest, so the `onlyActiveTags=true` path is unaffected.
             continue
 
         tag.manifest = manifest
         results.append(tag)
 
-    return results[0:page_size], len(results) > page_size
+    # has_more comes from Q1's page window rather than the post-hydration count, so dropping a
+    # row cannot terminate pagination early: a short history page still reports has_more when
+    # Q1 saw page_size + 1 candidates, and the next page (which may repeat a row) follows.
+    return results[0:page_size], len(page_tags) > page_size
 
 
 def find_matching_tag(repository_id, tag_names, tag_kinds=None):

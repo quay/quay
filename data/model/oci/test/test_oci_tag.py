@@ -641,48 +641,62 @@ def test_list_repository_tag_history_drops_tag_with_deleted_manifest_after_pagin
     Pins the documented history-mode caveat of the two-query implementation: a tag whose
     manifest row was deleted (for example, garbage collected while still referenced in
     history mode) is dropped *after* having occupied a page slot, so its page holds fewer
-    than `page_size` tags. The old single-query form dropped such rows *before* paging, so
-    they never took up a slot. Alive tags always have manifests, so the onlyActiveTags path
-    is unaffected.
+    than `page_size` tags, and a row can repeat across the page boundary that follows the
+    dropped slot. `has_more` is derived from Q1's page window rather than the post-drop
+    count, so a dropped row cannot terminate pagination early: walking all pages still
+    reaches every remaining tag. Alive tags always have manifests, so the onlyActiveTags
+    path is unaffected.
     """
     repo = create_repository("devtable", "newrepo", None)
     now_ms = get_epoch_timestamp_ms()
     manifests = [
-        create_manifest_for_testing(repo, differentiation_field=f"gc-{i}")[0] for i in range(3)
+        create_manifest_for_testing(repo, differentiation_field=f"gc-{i}")[0] for i in range(5)
     ]
 
-    # Order (newest first): tag2, tag1, tag0.
-    _create_history_tag(repo, "tag0", manifests[0].id, now_ms - 3000)
-    _create_history_tag(repo, "tag1", manifests[1].id, now_ms - 2000)
-    _create_history_tag(repo, "tag2", manifests[2].id, now_ms - 1000)
+    # Order (newest first): tag4, tag3, tag2, tag1, tag0.
+    for i in range(5):
+        _create_history_tag(repo, f"tag{i}", manifests[i].id, now_ms - (5 - i) * 1000)
 
-    # Simulate GC deleting the manifest that tag1 references, bypassing the FK constraint.
+    # Simulate GC deleting the manifest that tag2 references, bypassing the FK constraint.
     is_sqlite = "sqlite" in type(db.obj).__name__.lower()
     if is_sqlite:
         db.execute_sql("PRAGMA foreign_keys = OFF")
     else:
         db.execute_sql("SET session_replication_role = 'replica'")
     try:
-        Manifest.delete().where(Manifest.id == manifests[1].id).execute()
+        Manifest.delete().where(Manifest.id == manifests[2].id).execute()
     finally:
         if is_sqlite:
             db.execute_sql("PRAGMA foreign_keys = ON")
         else:
             db.execute_sql("SET session_replication_role = 'origin'")
 
-    # The page that contains the orphaned tag still starts at the same offset, but the
-    # orphaned tag is dropped after hydration, leaving the page short.
-    results, has_more = list_repository_tag_history(repo, 1, 3)
-    assert [tag.name for tag in results] == ["tag2", "tag0"]
-    assert not has_more
+    # Page 1 (window: tag4, tag3, tag2): tag2 is dropped after having occupied a slot, so the
+    # page is short, but has_more stays true because Q1 saw page_size + 1 candidates.
+    results, has_more = list_repository_tag_history(repo, 1, 2)
+    assert [tag.name for tag in results] == ["tag4", "tag3"]
+    assert has_more
 
-    results, has_more = list_repository_tag_history(repo, 2, 2)
-    assert [tag.name for tag in results] == ["tag0"]
-    assert not has_more
+    # Walking the remaining pages reaches every remaining tag; tag3 may repeat around the
+    # dropped slot, which is the residual cost of offset pagination with post-paging drops.
+    seen = [tag.name for tag in results]
+    page = 2
+    while True:
+        results, has_more = list_repository_tag_history(repo, page, 2)
+        if not results:
+            assert not has_more
+            break
+        seen.extend(tag.name for tag in results)
+        page += 1
+        if page > 10:
+            raise AssertionError("Pagination did not terminate")
+
+    assert set(seen) == {"tag4", "tag3", "tag1", "tag0"}
+    assert "tag2" not in seen
 
     # Active-only mode is unaffected: alive tags always have a manifest.
     results, has_more = list_repository_tag_history(repo, 1, 10, active_tags_only=True)
-    assert [tag.name for tag in results] == ["tag2", "tag0"]
+    assert [tag.name for tag in results] == ["tag4", "tag3", "tag1", "tag0"]
     assert not has_more
 
 
