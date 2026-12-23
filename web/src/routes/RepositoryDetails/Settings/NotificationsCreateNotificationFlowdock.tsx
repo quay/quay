@@ -20,7 +20,7 @@ export default function CreateFlowdockNotification(
     successCreatingNotification,
     errorCreatingNotification,
     resetCreatingNotification,
-  } = useUpdateNotifications(props.org, props.repo);
+  } = useUpdateNotifications(props.org, props.repo, {reportOutcomes: true});
 
   const isFormComplete =
     props.method != undefined &&

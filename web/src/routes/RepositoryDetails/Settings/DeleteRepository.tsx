@@ -21,9 +21,12 @@ export default function DeleteRepository({org, repo}: DeleteRepositoryProps) {
   const navigate = useNavigate();
   const {deleteRepositories} = useDeleteRepositories({
     onSuccess: () => {
-      navigate('/repository');
+      // The shell clears alerts on every route change, so an alert raised here
+      // would be wiped. The list page shows the confirmation from this state.
+      navigate('/repository', {state: {deletedRepository: `${org}/${repo}`}});
     },
     onError: () => {
+      // The modal is still open and shows the failure inline (see isError).
       setIsError(true);
     },
   });

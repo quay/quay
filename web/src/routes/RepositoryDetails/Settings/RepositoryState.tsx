@@ -15,7 +15,11 @@ export const RepositoryStateForm = (props: StateProps) => {
     setState(selectedState as IRepositoryState);
   };
 
-  const {setState, loading: loadingSetState} = useRepositoryState(
+  const {
+    setState,
+    loading: loadingSetState,
+    error: errorSettingState,
+  } = useRepositoryState(
     props.org,
     props.repo,
     props.repoDetails.state as IRepositoryState,
@@ -42,6 +46,16 @@ export const RepositoryStateForm = (props: StateProps) => {
   return (
     <Form onSubmit={handleSubmit}>
       <FormGroup fieldId="repository-state">
+        {/* The form is still open, so a failed change is reported here rather
+            than as an alert (the hook only raises one if the user has left). */}
+        {errorSettingState && (
+          <Alert
+            isInline
+            variant="danger"
+            title="Unable to update repository state"
+            style={{marginBottom: '1em'}}
+          />
+        )}
         <Radio
           isChecked={selectedState === 'NORMAL'}
           name="repoState"
