@@ -3,6 +3,7 @@ import unittest
 import urllib.parse
 
 import pytest
+import requests
 from httmock import HTTMock, urlmatch
 from mock import patch
 
@@ -13,7 +14,11 @@ from data.database import TeamMember
 from data.users.externaloidc import OIDCUsers
 from features import FeatureNameValue
 from initdb import finished_database_for_testing, setup_database_for_testing
-from oauth.oidc import OIDCLoginService, PasswordGrantException
+from oauth.oidc import (
+    DiscoveryFailureException,
+    OIDCLoginService,
+    PasswordGrantException,
+)
 from test.fixtures import *
 
 
@@ -505,3 +510,34 @@ def test_user_restrictions(discovery_handler, token_handler_password_grant, user
             # turn on restricted users
             check_is_restricted_user = usermanager.is_restricted_user(result.username)
             assert check_is_restricted_user == True
+
+
+def test_service_metadata_fails_soft_when_discovery_fails():
+    """
+    Verifies that we fail gracefully if IdP discovery fails for whatever reason.
+    """
+    oidc_instance = OIDCAuthTests().fake_oidc()
+
+    # _oidc_config() is LRU cached at module level so a prior test's successful discovery
+    # would mask an HTTP level failure. Fail at get_issuer directly instead
+    with patch.object(
+        OIDCLoginService, "get_issuer", side_effect=DiscoveryFailureException("idp down")
+    ):
+        assert oidc_instance.service_metadata() == {}
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ({"group_name": "quay-devs"}, True),
+        ({}, False),
+        ({"group_name": ""}, False),
+        ({"group_name": "   "}, False),
+        ({"group_name": 123}, False),
+        ([], False),
+        (None, False),
+    ],
+)
+def test_check_group_lookup_args(args, expected):
+    status, _ = OIDCAuthTests().fake_oidc().check_group_lookup_args(args)
+    assert status is expected
