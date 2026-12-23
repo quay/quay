@@ -242,19 +242,19 @@ def list_repository_tag_history(
     further filtered to newer than that date.
 
     Note that the returned Manifest will not contain the manifest contents.
+
+    The tags are fetched in two queries: a first query pages over the `tag` table only (no join),
+    and a second query hydrates the manifest columns for the (at most) `page_size + 1` tags of the
+    requested page. The old single-query form joined `tag` with `manifest` while scanning *every*
+    skipped row for deep `page` values, which made the endpoint arbitrarily slow as the offset grew.
     """
-    query = (
-        Tag.select(
-            Tag,
-            Manifest.id,
-            Manifest.digest,
-            Manifest.media_type,
-            Manifest.layers_compressed_size,
-            Manifest.config_media_type,
-            can_use_read_replica=True,
-        )
-        .join(Manifest)
+    # Q1: page over the tag table only. The `manifest IS NOT NULL` filter preserves the INNER JOIN
+    # semantics of the old single-query form, under which alias tags (nullable manifest FK) never
+    # occupied page slots.
+    paging_query = (
+        Tag.select(Tag, can_use_read_replica=True)
         .where(Tag.repository == repository_id)
+        .where(Tag.manifest.is_null(False))
         .order_by(Tag.lifetime_start_ms.desc(), Tag.name)
         .limit(page_size + 1)
         .offset(page_size * (page - 1))
@@ -263,9 +263,9 @@ def list_repository_tag_history(
         if filter_tag_name is not None:
             operation, value = filter_tag_name.split(":", 1)
             if operation == "like":
-                query = query.where(match_like(Tag.name, value))
+                paging_query = paging_query.where(match_like(Tag.name, value))
             elif operation == "eq":
-                query = query.where(Tag.name == value)
+                paging_query = paging_query.where(Tag.name == value)
     except ValueError:
         raise ValueError(
             "Unsupported syntax for filter_tag_name. Expected <operation>:<tag_name> where <operation>"
@@ -273,19 +273,54 @@ def list_repository_tag_history(
         )
 
     if specific_tag_name is not None:
-        query = query.where(Tag.name == specific_tag_name)
+        paging_query = paging_query.where(Tag.name == specific_tag_name)
 
     if since_time_ms is not None:
-        query = query.where(
+        paging_query = paging_query.where(
             (Tag.lifetime_start_ms > since_time_ms) | (Tag.lifetime_end_ms > since_time_ms)
         )
 
     if active_tags_only:
-        query = filter_to_alive_tags(query)
+        paging_query = filter_to_alive_tags(paging_query)
     else:
-        query = filter_to_visible_tags(query)
+        paging_query = filter_to_visible_tags(paging_query)
 
-    results = list(query)
+    page_tags = list(paging_query)
+    if not page_tags:
+        return [], False
+
+    # Q2: hydrate the manifest columns for the page's tags in a single batched query. The INNER
+    # JOIN drops any tag whose manifest row no longer exists, which preserves the drop semantics of
+    # the old single-query form.
+    hydration_query = (
+        Tag.select(
+            Tag.id,
+            Manifest.id,
+            Manifest.digest,
+            Manifest.media_type,
+            Manifest.layers_compressed_size,
+            Manifest.config_media_type,
+            can_use_read_replica=True,
+        )
+        .join(Manifest)
+        .where(Tag.id << [tag.id for tag in page_tags])
+    )
+    manifests_by_tag_id = {tag.id: tag.manifest for tag in hydration_query}
+
+    results = []
+    for tag in page_tags:
+        manifest = manifests_by_tag_id.get(tag.id)
+        if manifest is None:
+            # Residual edge case: the tag's manifest row disappeared between Q1 and Q2 (for
+            # example, a manifest garbage collected while still referenced in history mode).
+            # The old single-query form dropped such rows while paging, so they never occupied a
+            # page slot; here the row is dropped after having occupied one, so a history-mode page
+            # can hold fewer than `page_size` tags (and `has_more` can differ around it). Alive
+            # tags always have a manifest, so the `onlyActiveTags=true` path is unaffected.
+            continue
+
+        tag.manifest = manifest
+        results.append(tag)
 
     return results[0:page_size], len(results) > page_size
 

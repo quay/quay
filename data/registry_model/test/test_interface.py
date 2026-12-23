@@ -352,7 +352,9 @@ def test_repository_tag_history(
     Manifest.media_type.get_name(1)
 
     repository_ref = registry_model.lookup_repository(namespace, name)
-    with assert_query_count(2 if with_size_fallback else 1):
+    # Three queries when a size fallback update is needed, otherwise two: Q1 pages over the
+    # tag table and Q2 hydrates the manifest columns.
+    with assert_query_count(3 if with_size_fallback else 2):
         # If size fallback is requested, delete the sizes on the manifest rows.
         if with_size_fallback:
             Manifest.update(layers_compressed_size=None).execute()
