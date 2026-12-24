@@ -5,7 +5,7 @@ import json
 import mock
 import pytest
 
-from data.database import RepoMirrorConfig, RepoMirrorStatus, Tag
+from data.database import Manifest, RepoMirrorConfig, RepoMirrorStatus, Tag
 from data.model.test.test_repo_mirroring import create_mirror_repo_robot
 from test.fixtures import *
 from util.repomirror.skopeomirror import SkopeoResults
@@ -33,6 +33,14 @@ def _list_tags_call(tags, success=True, stderr=""):
         "results": SkopeoResults(
             success, [], json.dumps({"Tags": tags}) if success else "", stderr
         ),
+    }
+
+
+def _inspect_tag_call(tag, raw):
+    """Return the raw upstream manifest for an existing local tag."""
+    return {
+        "args": [SKOPEO_BIN, "inspect", "--raw", "--tls-verify=False", f"{UPSTREAM_REPO}:{tag}"],
+        "results": SkopeoResults(True, [], raw, ""),
     }
 
 
@@ -267,18 +275,21 @@ def test_obsolete_tag_cleanup(run_skopeo_mock, initialized_db, app):
 
     create_tag(repo, "v1.0")
     create_tag(repo, "v2.0")
+    unchanged = Manifest.get(Manifest.repository == repo).manifest_bytes
     create_tag(repo, "old-release")
     assert alive_tag_names(repo) == ["old-release", "v1.0", "v2.0"]
 
     skopeo_calls = [
-        _list_tags_call(["v1.0", "v2.0"]),
-        _copy_tag_call("v1.0", "obsolete"),
+        _list_tags_call(["v1.0", "v2.0", "v3.0"]),
+        _inspect_tag_call("v1.0", unchanged),
+        _inspect_tag_call("v2.0", '{"schemaVersion":2}'),
         _copy_tag_call("v2.0", "obsolete"),
+        _copy_tag_call("v3.0", "obsolete"),
     ]
 
     run_mirror_sync(run_skopeo_mock, skopeo_calls, repo=repo, create_tags_on_copy=True)
 
-    assert alive_tag_names(repo) == ["v1.0", "v2.0"]
+    assert alive_tag_names(repo) == ["v1.0", "v2.0", "v3.0"]
 
     mirror = RepoMirrorConfig.get_by_id(mirror.id)
     assert mirror.sync_status == RepoMirrorStatus.SUCCESS
@@ -302,7 +313,7 @@ def test_obsolete_cleanup_removes_multiple_tags(run_skopeo_mock, initialized_db,
 
     skopeo_calls = [
         _list_tags_call(["keep"]),
-        _copy_tag_call("keep", "multi_obsolete"),
+        _inspect_tag_call("keep", Manifest.get(Manifest.repository == repo).manifest_bytes),
     ]
 
     run_mirror_sync(run_skopeo_mock, skopeo_calls, repo=repo, create_tags_on_copy=True)
@@ -340,7 +351,7 @@ def test_immutable_tag_survives_obsolete_cleanup(run_skopeo_mock, initialized_db
 
     skopeo_calls = [
         _list_tags_call(["v1.0"]),
-        _copy_tag_call("v1.0", "immutable_cleanup"),
+        _inspect_tag_call("v1.0", Manifest.get(Manifest.repository == repo).manifest_bytes),
     ]
 
     run_skopeo_mock.side_effect = make_skopeo_side_effect(skopeo_calls)
@@ -351,6 +362,7 @@ def test_immutable_tag_survives_obsolete_cleanup(run_skopeo_mock, initialized_db
     worker._process_mirrors()
 
     assert skopeo_calls == []
+    assert run_skopeo_mock.call_count == 2
 
     names = alive_tag_names(repo)
     assert "protected" in names
