@@ -1559,6 +1559,7 @@ WHITELISTED_EMPTY_MODELS = [
     "OrgMirrorConfig",
     "OrgMirrorRepository",
     "ImageStorageSignature",
+    "ImageStorageDigest",
     "DerivedStorageForImage",
     "TorrentInfo",
     "LogEntry",
