@@ -1,14 +1,24 @@
 import json
 import logging
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 logger = logging.getLogger(__name__)
 
 import mock
 import pytest
+from freezegun import freeze_time
 
 from data.database import Manifest, RepoMirrorConfig, RepoMirrorStatus
 from data.encryption import DecryptionFailureException
+from data.model.oci.tag import delete_tag
+from data.model.repo_mirror import (
+    claim_mirror,
+    get_eligible_mirrors,
+    set_architecture_filter,
+    update_sync_status_to_cancel,
+    update_sync_status_to_sync_now,
+)
 from data.model.test.test_repo_mirroring import create_mirror_repo_robot
 from data.model.user import retrieve_robot_token
 from test.fixtures import *
@@ -21,8 +31,12 @@ from workers.repomirrorworker import (
     perform_mirror,
     process_mirrors,
     push_sparse_manifest_list,
+    rollback,
 )
 from workers.repomirrorworker.repomirrorworker import RepoMirrorWorker
+from workers.repomirrorworker.test.mirror_test_utils import (
+    alive_tag_names,
+)
 from workers.repomirrorworker.test.mirror_test_utils import (
     assert_skopeo_args as _assert_skopeo_args,
 )
@@ -87,6 +101,143 @@ def test_successful_mirror(run_skopeo_mock, initialized_db, app):
     worker._process_mirrors()
 
     assert [] == skopeo_calls
+
+
+def test_progress_keeps_long_mirror_claim(initialized_db, app):
+    """A second worker cannot reclaim a mirror still copying tags after 12 hours."""
+    mirror, _ = create_mirror_repo_robot(["*"])
+    mirror.skopeo_timeout = 4 * 3600
+    mirror.save()
+    tags = ["a", "b", "c", "d", "e"]
+    skopeo = mock.Mock()
+    contenders = []
+
+    with freeze_time(datetime.utcnow()) as clock:
+
+        def copy(*args, **kwargs):
+            clock.tick(delta=timedelta(hours=3))
+            candidate = get_eligible_mirrors().where(RepoMirrorConfig.id == mirror.id).first()
+            if candidate:
+                contenders.append(claim_mirror(candidate))
+            return SkopeoResults(True, [], "copied", "")
+
+        skopeo.copy.side_effect = copy
+        with patch("workers.repomirrorworker.tags_to_mirror", return_value=tags):
+            status = perform_mirror(skopeo, mirror)
+
+    assert not contenders
+    assert skopeo.copy.call_count == len(tags)
+    assert status == RepoMirrorStatus.SUCCESS
+    assert RepoMirrorConfig.get_by_id(mirror.id).sync_expiration_date is None
+
+
+@pytest.mark.parametrize(
+    "tags, copy_raises",
+    [(["latest", "next"], False), (["latest"], False), (["latest"], True)],
+)
+@disable_existing_mirrors
+def test_superseded_worker_stops_after_copy(initialized_db, app, tags, copy_raises):
+    """An older worker must leave subsequent tags and cleanup to the new owner."""
+    mirror, _ = create_mirror_repo_robot(["latest", "next"])
+    skopeo = mock.Mock()
+    owners = []
+
+    def take_over(*args, **kwargs):
+        current = RepoMirrorConfig.get_by_id(mirror.id)
+        owners.append(claim_mirror(current))
+        if copy_raises:
+            raise RuntimeError("copy interrupted")
+        return SkopeoResults(True, [], "stdout", "")
+
+    skopeo.copy.side_effect = take_over
+    with (
+        patch("data.model.repo_mirror.MAX_SYNC_DURATION", 0),
+        patch("workers.repomirrorworker.tags_to_mirror", return_value=tags),
+        patch("workers.repomirrorworker.delete_obsolete_tags") as cleanup,
+        patch("workers.repomirrorworker.rollback") as rollback,
+    ):
+        perform_mirror(skopeo, mirror)
+
+    skopeo.copy.assert_called_once()
+    assert owners[0] is not None
+    updated = RepoMirrorConfig.get_by_id(mirror.id)
+    assert updated.sync_transaction_id == owners[0].sync_transaction_id
+    assert updated.sync_status == RepoMirrorStatus.SYNCING
+    cleanup.assert_not_called()
+    rollback.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["queued", "reclaimed", "reconfigured", "deleted"])
+def test_worker_stops_after_claim_changes_before_expiry(initialized_db, app, change):
+    """The old owner must not copy a second tag, even with time left on its claim."""
+    mirror, repo = create_mirror_repo_robot(["latest", "next"])
+    skopeo = mock.Mock()
+    replacement = None
+
+    def change_claim(*args, **kwargs):
+        nonlocal replacement
+        current = RepoMirrorConfig.get_by_id(mirror.id)
+        if change == "deleted":
+            current.delete_instance()
+        elif change == "reconfigured":
+            assert set_architecture_filter(repo, ["arm64"])
+            replacement = RepoMirrorConfig.get_by_id(mirror.id)
+        else:
+            queued = update_sync_status_to_sync_now(update_sync_status_to_cancel(current))
+            replacement = claim_mirror(queued) if change == "reclaimed" else queued
+        return SkopeoResults(True, [], "stdout", "")
+
+    skopeo.copy.side_effect = change_claim
+    with (
+        patch("workers.repomirrorworker.tags_to_mirror", return_value=["latest", "next"]),
+        patch("workers.repomirrorworker.delete_obsolete_tags") as cleanup,
+        patch("workers.repomirrorworker.rollback") as rollback,
+    ):
+        perform_mirror(skopeo, mirror)
+
+    skopeo.copy.assert_called_once()
+    cleanup.assert_not_called()
+    rollback.assert_not_called()
+    updated = RepoMirrorConfig.get_or_none(RepoMirrorConfig.id == mirror.id)
+    if change == "deleted":
+        assert updated is None
+    else:
+        assert replacement is not None
+        assert updated.sync_transaction_id == replacement.sync_transaction_id
+        assert updated.sync_status == replacement.sync_status
+
+
+def test_restart_during_tag_listing_stops_first_copy(initialized_db, app):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    skopeo = mock.Mock()
+
+    def restart(_skopeo, current):
+        update_sync_status_to_sync_now(update_sync_status_to_cancel(current))
+        return ["latest"]
+
+    with patch("workers.repomirrorworker.tags_to_mirror", side_effect=restart):
+        perform_mirror(skopeo, mirror)
+
+    assert RepoMirrorConfig.get_by_id(mirror.id).sync_status == RepoMirrorStatus.SYNC_NOW
+    skopeo.copy.assert_not_called()
+
+
+@disable_existing_mirrors
+@mock.patch("util.repomirror.skopeomirror.SkopeoMirror.run_skopeo")
+def test_worker_recovers_expired_mirror(run_skopeo_mock, initialized_db, app):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    mirror.sync_status = RepoMirrorStatus.SYNCING
+    mirror.sync_expiration_date = mirror.sync_start_date
+    mirror.save()
+    run_skopeo_mock.return_value = SkopeoResults(True, [], '{"Tags": []}', "")
+
+    perform_mirror(SkopeoMirror(), mirror)
+
+    run_skopeo_mock.assert_called_once()
+    updated = RepoMirrorConfig.get_by_id(mirror.id)
+    assert updated.sync_status == RepoMirrorStatus.SUCCESS
+    assert updated.sync_expiration_date is None
+    assert updated.sync_start_date > mirror.sync_start_date
 
 
 @disable_existing_mirrors
@@ -498,6 +649,74 @@ def test_rollback(
     assert [] == expected_delete_calls
 
 
+@pytest.mark.parametrize("operation", ["cleanup", "rollback"])
+def test_tag_mutations_renew_claim(initialized_db, app, operation):
+    """Long cleanup and rollback loops also report progress between tag writes."""
+    mirror, repo = create_mirror_repo_robot(["latest"])
+    owner = claim_mirror(mirror)
+    _create_tag(repo, "old")
+    expiration = owner.sync_expiration_date
+    with freeze_time(expiration - timedelta(hours=1)):
+        if operation == "cleanup":
+            delete_obsolete_tags(owner, ["latest"])
+        else:
+            rollback(owner, since_ms=0)
+        assert alive_tag_names(repo) == []
+        assert RepoMirrorConfig.get_by_id(mirror.id).sync_expiration_date > expiration
+
+
+@pytest.mark.parametrize("operation", ["cleanup", "rollback_delete", "rollback_restore"])
+def test_superseded_worker_cannot_modify_replacement_tags(initialized_db, app, operation):
+    """After takeover, cleanup and rollback must preserve the new owner's tag changes."""
+    mirror, repo = create_mirror_repo_robot(["*"])
+    with patch("data.model.repo_mirror.MAX_SYNC_DURATION", 0):
+        original = claim_mirror(mirror)
+    replacement = claim_mirror(original)
+    assert replacement is not None
+
+    _create_tag(repo, "new")
+    if operation == "rollback_restore":
+        assert delete_tag(repo.id, "new") is not None
+    replacement_tags = alive_tag_names(repo)
+
+    if operation == "cleanup":
+        with pytest.raises(PreemptedException):
+            delete_obsolete_tags(original, ["latest"])
+    else:
+        rollback(original, since_ms=0)
+
+    assert alive_tag_names(repo) == replacement_tags
+    assert (
+        RepoMirrorConfig.get_by_id(mirror.id).sync_transaction_id == replacement.sync_transaction_id
+    )
+
+
+def test_cancel_between_obsolete_tag_deletions(initialized_db, app):
+    """A cancellation during cleanup must stop deletion without reporting a lost job."""
+    mirror, repo = create_mirror_repo_robot(["latest"])
+    _create_tag(repo, "old-a")
+    _create_tag(repo, "old-b")
+    skopeo = mock.Mock()
+    skopeo.copy.return_value = SkopeoResults(True, [], "stdout", "")
+
+    def delete_then_cancel(repository, tag_name):
+        delete_tag(repository, tag_name)
+        update_sync_status_to_cancel(RepoMirrorConfig.get_by_id(mirror.id))
+
+    with (
+        patch("workers.repomirrorworker.tags_to_mirror", return_value=["latest"]),
+        patch("workers.repomirrorworker.delete_tag", side_effect=delete_then_cancel) as delete,
+        patch("workers.repomirrorworker.rollback") as rollback,
+    ):
+        status = perform_mirror(skopeo, mirror)
+
+    delete.assert_called_once()
+    rollback.assert_not_called()
+    assert len(alive_tag_names(repo)) == 1
+    assert RepoMirrorConfig.get_by_id(mirror.id).sync_status == RepoMirrorStatus.CANCEL
+    assert status == RepoMirrorStatus.CANCEL
+
+
 def test_remove_obsolete_tags(initialized_db):
     """
     As part of the mirror, the set of tags on the remote repository is compared to the local
@@ -508,6 +727,7 @@ def test_remove_obsolete_tags(initialized_db):
 
     mirror, repository = create_mirror_repo_robot(["updated", "created"], repo_name="removed")
 
+    mirror = claim_mirror(mirror)
     _create_tag(repository, "oldtag")
 
     incoming_tags = ["one", "two"]
@@ -1667,6 +1887,7 @@ def test_push_sparse_manifest_list_with_bearer_token(
     Test that bearer token is used when token exchange succeeds.
     """
     mirror, repo = create_mirror_repo_robot(["latest"])
+    mirror = claim_mirror(mirror)
 
     mock_retrieve_robot_token.return_value = "robot-token-123"
     mock_get_token.return_value = "bearer-token-456"
@@ -1696,6 +1917,7 @@ def test_push_sparse_manifest_list_fallback_to_basic_auth(
     Test fallback to basic auth when token exchange returns None.
     """
     mirror, repo = create_mirror_repo_robot(["latest"])
+    mirror = claim_mirror(mirror)
 
     mock_retrieve_robot_token.return_value = "robot-token-123"
     mock_get_token.return_value = None  # Token exchange failed
@@ -1725,6 +1947,7 @@ def test_push_sparse_manifest_list_put_fails(
     Test that False is returned when PUT request fails.
     """
     mirror, repo = create_mirror_repo_robot(["latest"])
+    mirror = claim_mirror(mirror)
 
     mock_retrieve_robot_token.return_value = "robot-token-123"
     mock_get_token.return_value = "bearer-token-456"
@@ -1750,6 +1973,7 @@ def test_push_sparse_manifest_list_request_exception(
     import requests
 
     mirror, repo = create_mirror_repo_robot(["latest"])
+    mirror = claim_mirror(mirror)
 
     mock_retrieve_robot_token.return_value = "robot-token-123"
     mock_get_token.return_value = "bearer-token-456"
@@ -1773,6 +1997,7 @@ def test_push_sparse_manifest_list_uses_config_scheme(
     Test that the URL scheme comes from app config.
     """
     mirror, repo = create_mirror_repo_robot(["latest"])
+    mirror = claim_mirror(mirror)
 
     mock_retrieve_robot_token.return_value = "robot-token-123"
     mock_get_token.return_value = "bearer-token-456"
@@ -1801,6 +2026,7 @@ def test_push_sparse_manifest_list_string_manifest(
     Test that string manifest bytes are properly encoded to UTF-8.
     """
     mirror, repo = create_mirror_repo_robot(["latest"])
+    mirror = claim_mirror(mirror)
 
     mock_retrieve_robot_token.return_value = "robot-token-123"
     mock_get_token.return_value = "bearer-token-456"
@@ -1892,6 +2118,69 @@ def test_process_mirrors_generic_exception(
 # =============================================================================
 
 
+def test_filtered_copy_renews_between_architectures(initialized_db, app):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    owner = claim_mirror(mirror)
+    expiration = owner.sync_expiration_date
+    skopeo = mock.Mock()
+    skopeo.inspect_raw.return_value = SkopeoResults(True, [], SAMPLE_MANIFEST_LIST, "")
+    deadlines = []
+    with (
+        freeze_time(expiration - timedelta(hours=7)) as clock,
+        patch.dict("workers.repomirrorworker.app.config", {"FEATURE_SPARSE_INDEX": True}),
+        patch("workers.repomirrorworker.push_sparse_manifest_list", return_value=True),
+    ):
+
+        def copy_digest(*args, **kwargs):
+            deadlines.append(RepoMirrorConfig.get_by_id(mirror.id).sync_expiration_date)
+            clock.tick(delta=timedelta(hours=2))
+            return SkopeoResults(True, [], "copied", "")
+
+        skopeo.copy_by_digest.side_effect = copy_digest
+        result = copy_filtered_architectures(skopeo, owner, "latest", ["amd64", "arm64"])
+
+    assert result.success
+    assert deadlines == [expiration, expiration + timedelta(hours=7)]
+
+
+@pytest.mark.parametrize("restart_at", ["inspect", "digest", "manifest"])
+def test_restart_stops_filtered_writes(initialized_db, app, restart_at):
+    """Recheck ownership after a slow inspection, digest copy or token exchange."""
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    owner = claim_mirror(mirror)
+    skopeo = mock.Mock()
+    skopeo.inspect_raw.return_value = SkopeoResults(True, [], SAMPLE_MANIFEST_LIST, "")
+    skopeo.copy_by_digest.return_value = SkopeoResults(True, [], "copied", "")
+
+    def restart(*args, **kwargs):
+        update_sync_status_to_sync_now(update_sync_status_to_cancel(owner))
+        if restart_at == "manifest":
+            return "test-bearer"
+        return SkopeoResults(True, [], '{"Architecture":"amd64"}', "")
+
+    if restart_at == "inspect":
+        skopeo.inspect_raw.return_value = SkopeoResults(True, [], '{"schemaVersion":2}', "")
+        skopeo.inspect.side_effect = restart
+    elif restart_at == "digest":
+        skopeo.copy_by_digest.side_effect = restart
+
+    with (
+        patch.dict("workers.repomirrorworker.app.config", {"FEATURE_SPARSE_INDEX": True}),
+        patch("workers.repomirrorworker._get_v2_bearer_token") as token,
+        patch("workers.repomirrorworker.requests.put") as put,
+    ):
+        if restart_at == "manifest":
+            token.side_effect = restart
+        with pytest.raises(PreemptedException):
+            copy_filtered_architectures(skopeo, owner, "latest", ["amd64", "arm64"])
+    assert RepoMirrorConfig.get_by_id(mirror.id).sync_status == RepoMirrorStatus.SYNC_NOW
+    skopeo.copy.assert_not_called()
+    assert (
+        skopeo.copy_by_digest.call_count == {"inspect": 0, "digest": 1, "manifest": 2}[restart_at]
+    )
+    put.assert_not_called()
+
+
 @disable_existing_mirrors
 def test_copy_filtered_architectures_inspect_failure(initialized_db, app):
     """
@@ -1921,6 +2210,7 @@ def test_copy_filtered_architectures_arch_copy_failure(mock_token, initialized_d
     mirror, _repo = create_mirror_repo_robot(
         ["latest"], external_registry_config={"verify_tls": False}
     )
+    mirror = claim_mirror(mirror)
     mock_token.return_value = "robot_token"
 
     mock_skopeo = mock.Mock()
@@ -1953,6 +2243,7 @@ def test_copy_filtered_architectures_fails_without_sparse_index(mock_token, init
     mirror, _repo = create_mirror_repo_robot(
         ["latest"], external_registry_config={"verify_tls": False}
     )
+    mirror = claim_mirror(mirror)
     mock_token.return_value = "robot_token"
 
     mock_skopeo = mock.Mock()
@@ -1990,6 +2281,7 @@ def test_copy_filtered_architectures_succeeds_with_sparse_index(
     mirror, _repo = create_mirror_repo_robot(
         ["latest"], external_registry_config={"verify_tls": False}
     )
+    mirror = claim_mirror(mirror)
     mock_token.return_value = "robot_token"
     mock_push.return_value = True
 
@@ -2046,6 +2338,7 @@ def test_copy_filtered_architectures_warns_on_partial_match(
     mirror, _repo = create_mirror_repo_robot(
         ["latest"], external_registry_config={"verify_tls": False}
     )
+    mirror = claim_mirror(mirror)
     mock_token.return_value = "robot_token"
     mock_push.return_value = True
 
@@ -2083,6 +2376,7 @@ def test_copy_filtered_architectures_manifest_push_failure(
     mirror, _repo = create_mirror_repo_robot(
         ["latest"], external_registry_config={"verify_tls": False}
     )
+    mirror = claim_mirror(mirror)
     mock_token.return_value = "robot_token"
     mock_push.return_value = False
 
@@ -2147,15 +2441,15 @@ def test_perform_mirror_empty_tags(run_skopeo_mock, initialized_db, app):
 
 @disable_existing_mirrors
 @mock.patch("util.repomirror.skopeomirror.SkopeoMirror.run_skopeo")
-@mock.patch("workers.repomirrorworker.check_repo_mirror_sync_status")
-def test_perform_mirror_cancel_during_sync(mock_check_status, run_skopeo_mock, initialized_db, app):
+def test_perform_mirror_cancel_during_sync(run_skopeo_mock, initialized_db, app):
     """
     When cancel is detected during tag sync, mirror is cancelled.
     """
-    mirror, _repo = create_mirror_repo_robot(
+    mirror, repo = create_mirror_repo_robot(
         ["latest"], external_registry_config={"verify_tls": False}
     )
 
+    _create_tag(repo, "keep-on-cancel")
     skopeo_calls = [
         {
             "args": [
@@ -2187,17 +2481,18 @@ def test_perform_mirror_cancel_during_sync(mock_check_status, run_skopeo_mock, i
     def skopeo_test(args, _proxy, timeout=300):
         skopeo_call = skopeo_calls.pop(0)
         _assert_skopeo_args(args, skopeo_call["args"])
+        if args[1] == "copy":
+            update_sync_status_to_cancel(RepoMirrorConfig.get_by_id(mirror.id))
         return skopeo_call["results"]
 
     run_skopeo_mock.side_effect = skopeo_test
-    mock_check_status.return_value = RepoMirrorStatus.CANCEL
 
-    worker = RepoMirrorWorker()
-    worker._process_mirrors()
+    assert perform_mirror(SkopeoMirror(), mirror) == RepoMirrorStatus.CANCEL
 
     assert [] == skopeo_calls
     mirror = RepoMirrorConfig.get_by_id(mirror.id)
     assert mirror.sync_status == RepoMirrorStatus.CANCEL
+    assert alive_tag_names(repo) == ["keep-on-cancel"]
 
 
 # =============================================================================
@@ -2256,6 +2551,7 @@ def test_perform_mirror_decryption_failure(
 
     # claim_mirror returns a mock with decrypt that raises
     mock_claimed = mock.MagicMock()
+    mock_claimed.sync_transaction_id = mirror.sync_transaction_id
     mock_claimed.id = mirror.id
     mock_claimed.external_reference = mirror.external_reference
     mock_claimed.root_rule.rule_value = ["latest"]
@@ -2298,7 +2594,7 @@ def test_perform_mirror_preempted_during_sync(
         ["latest"], external_registry_config={"verify_tls": False}
     )
 
-    mock_claim.return_value = mirror
+    mock_claim.return_value = claim_mirror(mirror)
     mock_tags.return_value = ["latest"]
     mock_token.return_value = "robot_token"
 
@@ -2330,7 +2626,7 @@ def test_perform_mirror_generic_exception_during_sync(
         ["latest"], external_registry_config={"verify_tls": False}
     )
 
-    mock_claim.return_value = mirror
+    mock_claim.return_value = claim_mirror(mirror)
     mock_tags.return_value = ["latest"]
     mock_token.return_value = "robot_token"
 

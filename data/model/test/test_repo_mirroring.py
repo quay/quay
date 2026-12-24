@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 import pytest
+from freezegun import freeze_time
 from jsonschema import ValidationError
 from peewee import IntegrityError
 
@@ -10,10 +12,12 @@ from data import model
 from data.database import RepoMirrorConfig, RepoMirrorStatus, User
 from data.model.repo_mirror import (
     VALID_ARCHITECTURES,
+    claim_mirror,
     create_mirroring_rule,
     get_architecture_filter,
     get_eligible_mirrors,
     release_mirror,
+    renew_mirror_claim_if_due,
     set_architecture_filter,
     update_sync_status_to_cancel,
     validate_architecture_filter,
@@ -113,6 +117,98 @@ def test_eligible_includes_expired_syncing(initialized_db):
     assert candidates[0] == mirror_first
     assert candidates[1] == mirror_second
     assert candidates[2] == mirror_third
+
+
+@pytest.mark.parametrize("seconds_expired", [0, 3600])
+def test_expired_mirror_has_one_new_owner(initialized_db, seconds_expired):
+    disable_existing_mirrors()
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    with freeze_time(datetime.utcnow().replace(microsecond=0)):
+        mirror.sync_status = RepoMirrorStatus.SYNCING
+        mirror.sync_expiration_date = datetime.utcnow() - timedelta(seconds=seconds_expired)
+        mirror.sync_retries_remaining = 2
+        mirror.save()
+        candidates = [get_eligible_mirrors().get() for _ in range(4)]
+
+        owner = claim_mirror(candidates[0])
+        assert owner is not None
+        assert owner.sync_status == RepoMirrorStatus.SYNCING
+        assert owner.sync_transaction_id != mirror.sync_transaction_id
+        assert owner.sync_expiration_date > datetime.utcnow()
+        assert owner.sync_retries_remaining == 2
+        assert not get_eligible_mirrors().exists()
+        for candidate in candidates[1:]:
+            assert claim_mirror(candidate) is None
+        assert release_mirror(mirror, RepoMirrorStatus.FAIL) is None
+        assert release_mirror(owner, RepoMirrorStatus.SUCCESS).sync_expiration_date is None
+
+
+def test_renewal_preserves_owner_and_expires_without_progress(initialized_db):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    with freeze_time(datetime.utcnow().replace(microsecond=0)) as clock:
+        owner = claim_mirror(mirror)
+        original_expiration = owner.sync_expiration_date
+        clock.tick(delta=timedelta(hours=6))
+        assert renew_mirror_claim_if_due(owner)
+        renewed = RepoMirrorConfig.get_by_id(mirror.id)
+        assert renewed.sync_expiration_date == original_expiration + timedelta(hours=6)
+        assert owner.sync_expiration_date == renewed.sync_expiration_date
+        assert renewed.sync_transaction_id == owner.sync_transaction_id
+        assert renewed.sync_retries_remaining == owner.sync_retries_remaining
+
+        clock.tick(delta=timedelta(hours=12))
+        replacement = claim_mirror(
+            get_eligible_mirrors().where(RepoMirrorConfig.id == mirror.id).get()
+        )
+        assert replacement.sync_transaction_id != owner.sync_transaction_id
+        clock.tick(delta=timedelta(minutes=1))
+        assert not renew_mirror_claim_if_due(owner)
+        assert (
+            RepoMirrorConfig.get_by_id(mirror.id).sync_expiration_date
+            == replacement.sync_expiration_date
+        )
+
+
+def test_short_sync_skips_renewal_writes(initialized_db):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    owner = claim_mirror(mirror)
+    with patch.object(RepoMirrorConfig, "update") as update:
+        assert not renew_mirror_claim_if_due(owner)
+    update.assert_not_called()
+
+
+def test_cancelled_claim_cannot_be_renewed(initialized_db):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    owner = claim_mirror(mirror)
+    with freeze_time(owner.sync_expiration_date - timedelta(hours=1)):
+        update_sync_status_to_cancel(owner)
+        assert not renew_mirror_claim_if_due(owner)
+        cancelled = RepoMirrorConfig.get_by_id(mirror.id)
+        assert cancelled.sync_status == RepoMirrorStatus.CANCEL
+        assert cancelled.sync_expiration_date is None
+
+
+@pytest.mark.parametrize("expiration", [None, timedelta(hours=1)])
+def test_syncing_mirror_requires_expiration_to_reclaim(initialized_db, expiration):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    mirror.sync_status = RepoMirrorStatus.SYNCING
+    mirror.sync_expiration_date = datetime.utcnow() + expiration if expiration else None
+    mirror.save()
+
+    assert claim_mirror(mirror) is None
+    assert RepoMirrorConfig.get_by_id(mirror.id).sync_transaction_id == mirror.sync_transaction_id
+
+
+def test_expired_candidate_cancelled_before_claim(initialized_db):
+    mirror, _ = create_mirror_repo_robot(["latest"])
+    mirror.sync_status = RepoMirrorStatus.SYNCING
+    mirror.sync_expiration_date = datetime.utcnow() - timedelta(hours=1)
+    mirror.save()
+    cancelled = update_sync_status_to_cancel(mirror)
+
+    assert claim_mirror(mirror) is None
+    assert claim_mirror(cancelled) is None
+    assert RepoMirrorConfig.get_by_id(mirror.id).sync_status == RepoMirrorStatus.CANCEL
 
 
 def test_eligible_includes_immediate(initialized_db):

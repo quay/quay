@@ -43,7 +43,9 @@ from data.model.org_mirror import (
 from data.model.repo_mirror import (
     check_repo_mirror_sync_status,
     claim_mirror,
+    locked_mirror_claim,
     release_mirror,
+    renew_mirror_claim_if_due,
 )
 from data.model.user import retrieve_robot_token
 from data.registry_model import registry_model
@@ -193,6 +195,21 @@ class PreemptedException(Exception):
     """
     Exception raised if another worker analyzed the image before this worker was able to do so.
     """
+
+
+class MirrorCancelledException(Exception):
+    """The repository mirror was explicitly cancelled."""
+
+
+def _require_mirror_claim(mirror):
+    """Stop before starting another write if this worker has lost ownership."""
+    if renew_mirror_claim_if_due(mirror):
+        return
+    status = check_repo_mirror_sync_status(mirror)
+    if status == RepoMirrorStatus.CANCEL:
+        raise MirrorCancelledException
+    if status != RepoMirrorStatus.SYNCING:
+        raise PreemptedException
 
 
 class RepoMirrorSkopeoException(Exception):
@@ -434,6 +451,8 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
             )
 
         for tag_index, tag in enumerate(tags):
+            _require_mirror_claim(mirror)
+
             src_image = "docker://%s:%s" % (mirror.external_reference, tag)
             dest_image = "docker://%s/%s/%s:%s" % (
                 dest_server,
@@ -476,15 +495,6 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 repository=repository_name,
             ).set(remaining_tags)
 
-            if check_repo_mirror_sync_status(mirror) == RepoMirrorStatus.CANCEL:
-                logger.info(
-                    "Sync cancelled on repo %s/%s.",
-                    mirror.repository.namespace_user.username,
-                    mirror.repository.name,
-                )
-                overall_status = RepoMirrorStatus.CANCEL
-                break
-
             if not result.success:
                 overall_status = RepoMirrorStatus.FAIL
                 failed_tags.append(tag)
@@ -515,7 +525,12 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 )
                 logger.info("Source '%s' successful sync." % src_image)
 
+        _require_mirror_claim(mirror)
         delete_obsolete_tags(mirror, tags)
+
+    except MirrorCancelledException:
+        logger.info("Sync cancelled on repo %s/%s.", namespace, repository_name)
+        overall_status = RepoMirrorStatus.CANCEL
 
     except PreemptedException:
         overall_status = RepoMirrorStatus.FAIL
@@ -575,12 +590,12 @@ def perform_mirror(skopeo: SkopeoMirror, mirror: RepoMirrorConfig):
                 stderr="Not applicable",
             )
 
-            # Rollback the state of repo if feature is enabled,
-            # otherwise only rollback those that failed
-            if app.config.get("REPO_MIRROR_ROLLBACK", False):
-                rollback(mirror, now_ms)
-            else:
-                rollback(mirror, now_ms, failed_tags)
+            # A replacement worker may already have pushed new tags.
+            if check_repo_mirror_sync_status(mirror) == RepoMirrorStatus.SYNCING:
+                if app.config.get("REPO_MIRROR_ROLLBACK", False):
+                    rollback(mirror, now_ms)
+                else:
+                    rollback(mirror, now_ms, failed_tags)
         elif overall_status == RepoMirrorStatus.CANCEL:
             log_message = "'%s' with tag pattern '%s'"
             emit_log(
@@ -734,32 +749,17 @@ def rollback(
         tags = [tag for tag in tags if tag.name in tag_names]
 
     for tag in tags:
-        logger.debug("Repo mirroring rollback tag '%s'" % tag)
+        with locked_mirror_claim(mirror) as owned:
+            if not owned:
+                return
 
-        # If the tag has an end time, it was either deleted or moved.
-        if tag.lifetime_end_ms:
-            #  If a future entry exists with a start time equal to the end time for this tag,
-            # then the action was a move, rather than a delete and a create.
-            tag_list = list(
-                filter(
-                    lambda t: tag != t
-                    and tag.name == t.name
-                    and tag.lifetime_end_ms
-                    and t.lifetime_start_ms == tag.lifetime_end_ms,
-                    tags,
-                )
-            )
-            if len(tag_list) > 0:
-                logger.debug("Repo mirroring rollback revert tag '%s'" % tag)
+            if tag.lifetime_end_ms:
+                # Both a move and a deletion restore the previous manifest.
+                logger.debug("Repo mirroring rollback restore tag '%s'", tag.name)
                 retarget_tag(tag.name, tag.manifest._db_id, is_reversion=True)
-            else:
-                logger.debug("Repo mirroring recreate tag '%s'" % tag)
-                retarget_tag(tag.name, tag.manifest._db_id, is_reversion=True)
-
-        #  If the tag has a start time, it was created.
-        elif tag.lifetime_start_ms:
-            logger.debug("Repo mirroring rollback delete tag '%s'" % tag)
-            delete_tag(mirror.repository, tag.name)
+            elif tag.lifetime_start_ms:
+                logger.debug("Repo mirroring rollback delete tag '%s'", tag.name)
+                delete_tag(mirror.repository, tag.name)
 
 
 def delete_obsolete_tags(mirror, tags):
@@ -767,8 +767,13 @@ def delete_obsolete_tags(mirror, tags):
     obsolete_tags = list([tag for tag in existing_tags if tag.name not in tags])
 
     for tag in obsolete_tags:
-        logger.debug("Repo mirroring delete obsolete tag '%s'" % tag.name)
-        delete_tag(mirror.repository, tag.name)
+        with locked_mirror_claim(mirror) as owned:
+            if not owned:
+                if check_repo_mirror_sync_status(mirror) == RepoMirrorStatus.CANCEL:
+                    raise MirrorCancelledException
+                raise PreemptedException
+            logger.debug("Repo mirroring delete obsolete tag '%s'", tag.name)
+            delete_tag(mirror.repository, tag.name)
 
     return obsolete_tags
 
@@ -891,6 +896,8 @@ def push_sparse_manifest_list(mirror, tag, manifest_bytes, media_type):
             # Fall back to basic auth if token exchange fails
             auth = (robot_username, robot_token)
 
+        # Token exchange can outlast a cancellation and restart.
+        _require_mirror_claim(mirror)
         response = requests.put(
             url,
             data=(
@@ -986,6 +993,7 @@ def copy_filtered_architectures(skopeo, mirror, tag, architecture_filter, verbos
 
     if not manifest_is_list:
         # Inspect image metadata to check architecture against filter
+        _require_mirror_claim(mirror)
         with database.CloseForLongOperation(app.config):
             inspect_result = skopeo.inspect(
                 src_image_tag,
@@ -1018,6 +1026,7 @@ def copy_filtered_architectures(skopeo, mirror, tag, architecture_filter, verbos
             return SkopeoResults(True, [], "", "")
 
         logger.info("Image %s matches architecture filter (%s), copying", src_image_tag, image_arch)
+        _require_mirror_claim(mirror)
         with database.CloseForLongOperation(app.config):
             result = skopeo.copy(
                 src_image_tag,
@@ -1076,6 +1085,7 @@ def copy_filtered_architectures(skopeo, mirror, tag, architecture_filter, verbos
         arch = entry.get("platform", {}).get("architecture", "unknown")
         logger.info("Copying architecture %s (%s)", arch, digest)
 
+        _require_mirror_claim(mirror)
         with database.CloseForLongOperation(app.config):
             result = skopeo.copy_by_digest(
                 f"{src_image_base}@{digest}",
