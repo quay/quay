@@ -278,9 +278,7 @@ export function useCreateOAuthApplication(orgName, {onError, onSuccess}) {
         onSuccess();
         queryClient.invalidateQueries(['oauthapplications']);
       },
-      onError: () => {
-        onError();
-      },
+      onError,
     },
   );
 

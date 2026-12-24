@@ -15,8 +15,8 @@ import {CreateTeamModal} from '../DefaultPermissions/createPermissionDrawer/Crea
 import {CreateTeamWizard} from '../DefaultPermissions/createTeamWizard/CreateTeamWizard';
 import {validateTeamName} from 'src/libs/utils';
 import Conditional from 'src/components/empty/Conditional';
-import {useQuayConfig} from 'src/hooks/UseQuayConfig';
 import {useOrganization} from 'src/hooks/UseOrganization';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 export enum TableModeType {
   Teams = 'Teams',
@@ -31,8 +31,8 @@ export default function TeamsAndMembershipList() {
   const [isTeamModalOpen, setIsTeamModalOpen] = useState<boolean>(false);
   const [isTeamWizardOpen, setIsTeamWizardOpen] = useState<boolean>(false);
   const {organizationName} = useParams();
-  const config = useQuayConfig();
   const {organization} = useOrganization(organizationName);
+  const isReadOnly = useNamespaceReadOnly(organizationName);
 
   const [tableMode, setTableMode] = useState<TableModeType>(
     TableModeType.Teams,
@@ -121,7 +121,7 @@ export default function TeamsAndMembershipList() {
           <TeamsViewList
             organizationName={organizationName}
             handleModalToggle={() => setIsTeamModalOpen(!isTeamModalOpen)}
-            isReadOnly={config?.registry_state === 'readonly'}
+            isReadOnly={isReadOnly}
             isAdmin={organization.is_admin}
           >
             {viewToggle}

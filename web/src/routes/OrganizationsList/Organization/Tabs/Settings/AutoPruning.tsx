@@ -18,6 +18,7 @@ import {
 import ReadonlyAutoprunePolicy from 'src/routes/RepositoryDetails/Settings/RepositoryAutoPruningReadonlyPolicy';
 import AutoPrunePolicyForm from 'src/components/AutoPrunePolicyForm';
 import {getErrorMessageFromUnknown} from 'src/resources/ErrorHandling';
+import {useNamespaceReadOnly} from 'src/hooks/UseNamespaceReadOnly';
 
 // Must match convert_to_timedelta from backend
 export const shorthandTimeUnits = {
@@ -29,6 +30,7 @@ export const shorthandTimeUnits = {
 };
 
 export default function AutoPruning(props: AutoPruning) {
+  const isReadOnly = useNamespaceReadOnly(props.org);
   const [policies, setPolicies] = useState([]);
   const {addAlert} = useUI();
   const config = useQuayConfig();
@@ -60,13 +62,13 @@ export default function AutoPruning(props: AutoPruning) {
 
   useEffect(() => {
     if (successFetchingPolicies) {
-      if (nsPolicies.length == 0) {
+      if (nsPolicies.length == 0 && !isReadOnly) {
         addNewPolicy(true);
         return;
       }
       setPolicies(nsPolicies);
     }
-  }, [successFetchingPolicies, dataUpdatedAt]);
+  }, [successFetchingPolicies, dataUpdatedAt, isReadOnly]);
 
   useEffect(() => {
     if (successCreatePolicy) {
@@ -151,6 +153,7 @@ export default function AutoPruning(props: AutoPruning) {
   };
 
   const onSave = (method, value, uuid, tagPattern, tagPatternMatches) => {
+    if (isReadOnly) return;
     if (method == AutoPruneMethod.NONE && !isNullOrUndefined(uuid)) {
       deletePolicy(uuid);
       return;
@@ -203,19 +206,29 @@ export default function AutoPruning(props: AutoPruning) {
         Auto-pruning policies automatically delete tags across all repositories
         within this organization by a given method.
       </p>
-      {policies.map((policy, index) => (
-        <AutoPrunePolicyForm
-          onSave={onSave}
-          policy={policy}
-          index={index}
-          key={policy.uuid || index}
-          successFetchingPolicies={successFetchingPolicies}
+      {isReadOnly && policies.length > 0 && (
+        <ReadonlyAutoprunePolicy
+          title="Namespace policies"
+          testId="namespace-autoprune-policy"
+          policies={policies}
         />
-      ))}
+      )}
+      {!isReadOnly &&
+        policies.map((policy, index) => (
+          <AutoPrunePolicyForm
+            onSave={onSave}
+            policy={policy}
+            index={index}
+            key={policy.uuid || index}
+            successFetchingPolicies={successFetchingPolicies}
+          />
+        ))}
       <br />
-      <Button variant="primary" type="submit" onClick={() => addNewPolicy()}>
-        Add Policy
-      </Button>
+      {!isReadOnly && (
+        <Button variant="primary" type="submit" onClick={() => addNewPolicy()}>
+          Add Policy
+        </Button>
+      )}
     </>
   );
 }

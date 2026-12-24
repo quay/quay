@@ -4,8 +4,6 @@ import {IRobot} from 'src/resources/RobotsResource';
 import {useRecoilState} from 'recoil';
 import {searchRobotAccountState} from 'src/atoms/RobotAccountState';
 import {ToolbarButton} from 'src/components/toolbar/ToolbarButton';
-import {Kebab} from 'src/components/toolbar/Kebab';
-import React, {ReactElement} from 'react';
 import {ToolbarPagination} from 'src/components/toolbar/ToolbarPagination';
 import {ExpandCollapseButton} from 'src/components/toolbar/ExpandCollapseButton';
 import {BulkDelete} from 'src/components/toolbar/BulkDelete';
@@ -21,14 +19,16 @@ export function RobotAccountsToolBar(props: RobotAccountsToolBarProps) {
   return (
     <Toolbar>
       <ToolbarContent>
-        <DropdownCheckbox
-          selectedItems={props.selectedItems}
-          deSelectAll={props.setSelectedRobotAccounts}
-          allItemsList={props.allItemsList}
-          itemsPerPageList={props.itemsPerPageList}
-          onItemSelect={props.onItemSelect}
-          id="robot-account-dropdown-checkbox"
-        />
+        {!props.isReadOnly && (
+          <DropdownCheckbox
+            selectedItems={props.selectedItems}
+            deSelectAll={props.setSelectedRobotAccounts}
+            allItemsList={props.allItemsList}
+            itemsPerPageList={props.itemsPerPageList}
+            onItemSelect={props.onItemSelect}
+            id="robot-account-dropdown-checkbox"
+          />
+        )}
         <SearchInput
           searchState={props.search}
           onChange={handleSearchChange}
@@ -47,10 +47,12 @@ export function RobotAccountsToolBar(props: RobotAccountsToolBarProps) {
           expandTable={props.expandTable}
           collapseTable={props.collapseTable}
         />
-        {props.selectedItems.length > 0 ? (
+        {!props.isReadOnly && props.selectedItems.length > 0 ? (
           <BulkDelete setClicked={props.setDeleteModalOpen} />
         ) : null}
-        {props.deleteKebabIsOpen ? props.deleteModal() : null}
+        {!props.isReadOnly && props.deleteKebabIsOpen
+          ? props.deleteModal()
+          : null}
         <ToolbarPagination
           itemsList={props.allItemsList}
           perPage={props.perPage}
@@ -77,10 +79,8 @@ type RobotAccountsToolBarProps = {
   isModalOpen: boolean;
   setModalOpen: (open) => void;
   hideCreateButton?: boolean;
-  isKebabOpen: boolean;
-  setKebabOpen: (open) => void;
-  kebabItems: ReactElement[];
-  deleteModal: () => object;
+  isReadOnly: boolean;
+  deleteModal: () => React.ReactElement;
   deleteKebabIsOpen: boolean;
   setDeleteModalOpen: (open) => void;
   perPage: number;
