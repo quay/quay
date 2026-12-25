@@ -3,13 +3,18 @@ import io
 import logging
 import os
 import shutil
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import uuid4
 
 import psutil
 
-from storage.basestorage import BaseStorageV2
+from storage.basestorage import _EXPORTED_LOG_FILENAME_RE, BaseStorageV2
 
 logger = logging.getLogger(__name__)
+
+# Upload metadata key holding the number of bytes written by successful chunks.
+_COMMITTED_SIZE_KEY = "committed_size"
 
 
 class LocalStorage(BaseStorageV2):
@@ -29,6 +34,31 @@ class LocalStorage(BaseStorageV2):
         path = self._init_path(path)
         with open(path, mode="rb") as f:
             return f.read()
+
+    def list_directory(self, path):
+        """
+        Lists the content of the directory
+        """
+        path = self._init_path(path, create=False)
+        if not os.path.exists(path):
+            return []
+
+        files = []
+        for f in os.listdir(path):
+            full_path = os.path.join(path, f)
+            if not os.path.isfile(full_path):
+                continue
+            try:
+                mtime = os.path.getmtime(full_path)
+                files.append(
+                    {
+                        "filename": full_path,
+                        "mtime": mtime,
+                    }
+                )
+            except OSError as e:
+                logger.debug("Could not stat file %s: %s", full_path, e)
+        return files
 
     def put_content(self, path, content):
         path = self._init_path(path, create=True)
@@ -90,15 +120,29 @@ class LocalStorage(BaseStorageV2):
         with open(self._init_path(self._rel_upload_path(new_uuid), create=True), "wb"):
             pass
 
-        return new_uuid, {}
+        return new_uuid, {_COMMITTED_SIZE_KEY: 0}
 
-    def stream_upload_chunk(self, uuid, offset, length, in_fp, _, content_type=None):
+    def stream_upload_chunk(self, uuid, offset, length, in_fp, storage_metadata, content_type=None):
+        # Write at the end of the last successful chunk instead of at `offset`: callers that append
+        # sequentially (log exports, or blob chunks sent without a Content-Range) always pass 0.
+        # The physical end of the file can't be used either, because a failed write may have left
+        # partial data behind, which the retry has to replace.
+        storage_metadata = storage_metadata or {}
         try:
             with open(self._init_path(self._rel_upload_path(uuid)), "r+b") as upload_storage:
-                upload_storage.seek(offset)
-                return self.stream_write_to_fp(in_fp, upload_storage, length), {}, None
+                committed_size = storage_metadata.get(_COMMITTED_SIZE_KEY)
+                if committed_size is None:
+                    # Upload was started before the committed size was tracked.
+                    committed_size = upload_storage.seek(0, os.SEEK_END)
+
+                upload_storage.seek(committed_size)
+                upload_storage.truncate()
+                bytes_written = self.stream_write_to_fp(in_fp, upload_storage, length)
         except IOError as ex:
-            return 0, {}, ex
+            return 0, storage_metadata, ex
+
+        new_metadata = {**storage_metadata, _COMMITTED_SIZE_KEY: committed_size + bytes_written}
+        return bytes_written, new_metadata, None
 
     def complete_chunked_upload(self, uuid, final_path, _):
         content_path = self._rel_upload_path(uuid)
@@ -137,3 +181,24 @@ class LocalStorage(BaseStorageV2):
     def copy_to(self, destination, path):
         with self.stream_read_file(path) as fp:
             destination.stream_write(path, fp)
+
+    def clean_exported_action_logs(self, deletion_date_threshold, log_path):
+        """
+        Lists and deletes all exported log files which are older than the
+        defined threshold (defaults to 1 hour).
+        """
+        cutoff = datetime.now(timezone.utc) - deletion_date_threshold
+        obj_list = self.list_directory(log_path)
+
+        for obj in obj_list:
+            f = obj["filename"].split("/")[-1]
+            if datetime.fromtimestamp(
+                obj["mtime"], tz=timezone.utc
+            ) <= cutoff and _EXPORTED_LOG_FILENAME_RE.fullmatch(f):
+                try:
+                    os.remove(obj["filename"])
+                    logger.debug(
+                        "Expired exported log deleted from %s: %s", log_path, obj["filename"]
+                    )
+                except OSError as e:
+                    logger.exception("Could not delete file %s: %s", obj["filename"], e)
