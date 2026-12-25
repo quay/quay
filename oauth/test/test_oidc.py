@@ -1,6 +1,7 @@
 # pylint: disable=redefined-outer-name, unused-argument, invalid-name, missing-docstring, too-many-arguments
 
 import json
+import logging
 import time
 import urllib.parse
 
@@ -746,6 +747,71 @@ def test_get_sub_username_email_without_login_service():
 
     # Should fallback to decoded_id_token["sub"] when no login_service
     assert user_id == "token_sub"
+
+
+def test_get_sub_username_email_skips_groups_when_not_required(oidc_service, caplog):
+    user_info = {"sub": "token_sub", "preferred_username": "testuser"}
+
+    with caplog.at_level(logging.ERROR, logger="oauth.login_utils"):
+        _, _, _, additional_info = get_sub_username_email_from_token(
+            user_info, login_service=oidc_service, fetch_groups=False
+        )
+
+    assert additional_info == {}
+    assert "PREFERRED_GROUP_CLAIM_NAME" not in caplog.text
+
+
+def test_get_sub_username_email_logs_missing_required_group_config(oidc_service, caplog):
+    user_info = {"sub": "token_sub", "preferred_username": "testuser"}
+
+    with caplog.at_level(logging.ERROR, logger="oauth.login_utils"):
+        _, _, _, additional_info = get_sub_username_email_from_token(
+            user_info, login_service=oidc_service, fetch_groups=True
+        )
+
+    assert additional_info == {}
+    assert "PREFERRED_GROUP_CLAIM_NAME is required" in caplog.text
+
+
+def test_get_sub_username_email_warns_when_configured_group_claim_is_missing(oidc_service, caplog):
+    oidc_service.config["PREFERRED_GROUP_CLAIM_NAME"] = "groups"
+    user_info = {"sub": "token_sub", "preferred_username": "testuser"}
+
+    with caplog.at_level(logging.WARNING, logger="oauth.login_utils"):
+        _, _, _, additional_info = get_sub_username_email_from_token(
+            user_info, login_service=oidc_service, fetch_groups=True
+        )
+
+    assert "groups" not in additional_info
+    assert "Configured OIDC group claim `groups` was not found" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "auth_type, feature_enabled, expected",
+    [
+        ("Database", False, False),
+        ("Database", True, True),
+        ("OIDC", True, True),
+        ("LDAP", True, False),
+    ],
+)
+def test_requires_group_claim_for_team_sync(
+    oidc_service, app_config, auth_type, feature_enabled, expected
+):
+    oidc_service.configure_group_sync(oidc_service.config, is_primary=True)
+    app_config["AUTHENTICATION_TYPE"] = auth_type
+    app_config["FEATURE_TEAM_SYNCING"] = feature_enabled
+
+    assert oidc_service.requires_group_claim(app_config) is expected
+
+
+@pytest.mark.parametrize("group_config", ["SUPERUSER_GROUP", "GLOBAL_READONLY_SUPERUSER_GROUP"])
+def test_requires_group_claim_for_oidc_superuser_sync(oidc_service, app_config, group_config):
+    oidc_service.config[group_config] = "quay-admins"
+    oidc_service.configure_group_sync(oidc_service.config, is_primary=True)
+    app_config["AUTHENTICATION_TYPE"] = "OIDC"
+
+    assert oidc_service.requires_group_claim(app_config) is True
 
 
 def test_load_keys_from_url():

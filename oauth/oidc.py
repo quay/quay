@@ -66,8 +66,15 @@ class OIDCLoginService(OAuthService):
         self._http_client = client or config.get("HTTPCLIENT")
         self._mailing = config.get("FEATURE_MAILING", False)
         self._public_key_cache = _PublicKeyCache(self, 1, PUBLIC_KEY_CACHE_TTL)
+        self._is_team_sync_provider = False
+        self._group_sync_config = self.config
 
         self._validate_multi_config()
+
+    def configure_group_sync(self, primary_config, is_primary):
+        """Configures this service for the shared OIDC group synchronization backend."""
+        self._group_sync_config = primary_config
+        self._is_team_sync_provider = is_primary
 
     def _validate_multi_config(self):
         issuer = self.config.get("OIDC_ISSUER")
@@ -172,6 +179,20 @@ class OIDCLoginService(OAuthService):
     def public_client(self) -> bool:
         return bool(self.config.get("PUBLIC_CLIENT", False))
 
+    def requires_group_claim(self, app_config) -> bool:
+        """Returns whether an enabled OIDC synchronization feature needs group claims."""
+        auth_type = app_config.get("AUTHENTICATION_TYPE", "Database")
+        team_sync_enabled = (
+            self._is_team_sync_provider
+            and app_config.get("FEATURE_TEAM_SYNCING", False)
+            and auth_type in {"Database", "OIDC"}
+        )
+        superuser_sync_enabled = auth_type == "OIDC" and (
+            self._group_sync_config.get("SUPERUSER_GROUP")
+            or self._group_sync_config.get("GLOBAL_READONLY_SUPERUSER_GROUP")
+        )
+        return bool(team_sync_enabled or superuser_sync_enabled)
+
     def exchange_code_for_tokens(
         self,
         app_config,
@@ -246,7 +267,11 @@ class OIDCLoginService(OAuthService):
             user_info = decoded_id_token
 
         return get_sub_username_email_from_token(
-            decoded_id_token, user_info, self, self._mailing, fetch_groups=True
+            decoded_id_token,
+            user_info,
+            self,
+            self._mailing,
+            fetch_groups=self.requires_group_claim(app_config),
         )
 
     @property
