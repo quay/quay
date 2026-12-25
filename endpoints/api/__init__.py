@@ -215,7 +215,7 @@ def page_support(page_token_kwarg="page_token", parsed_args_kwarg="parsed_args")
             page_token = decrypt_page_token(kwargs[parsed_args_kwarg]["next_page"])
             kwargs[page_token_kwarg] = page_token
 
-            (result, next_page_token) = func(self, *args, **kwargs)
+            result, next_page_token = func(self, *args, **kwargs)
             if next_page_token is not None:
                 result["next_page"] = encrypt_page_token(next_page_token)
 
@@ -248,7 +248,7 @@ def parse_args(kwarg_name="parsed_args"):
 def parse_repository_name(func):
     @wraps(func)
     def wrapper(repository, *args, **kwargs):
-        (namespace, repository) = parse_namespace_repository(
+        namespace, repository = parse_namespace_repository(
             repository, app.config["LIBRARY_NAMESPACE"]
         )
         return func(namespace, repository, *args, **kwargs)
@@ -544,14 +544,16 @@ def allow_if_any_superuser():
 def allow_if_global_readonly_superuser():
     ldap_filter = app.config.get("LDAP_GLOBAL_READONLY_SUPERUSER_FILTER", None)
     config_users = app.config.get("GLOBAL_READONLY_SUPER_USERS", None)
+    is_oidc = app.config.get("AUTHENTICATION_TYPE") == "OIDC"
 
     logger.debug(
-        "allow_if_global_readonly_superuser: ldap_filter=%s, config_users=%s",
+        "allow_if_global_readonly_superuser: ldap_filter=%s, config_users=%s, is_oidc=%s",
         ldap_filter,
         config_users,
+        is_oidc,
     )
 
-    if ldap_filter is None and config_users is None:
+    if ldap_filter is None and config_users is None and not is_oidc:
         logger.debug("allow_if_global_readonly_superuser: returning False - no config")
         return False
 
@@ -823,7 +825,7 @@ def deprecated():
     def wrapper(func):
         @wraps(func)
         def wrapped(self, *args, **kwargs):
-            (data, code, headers) = unpack(func(self, *args, **kwargs))
+            data, code, headers = unpack(func(self, *args, **kwargs))
             headers["Deprecation"] = "true"
 
             return (data, code, headers)
