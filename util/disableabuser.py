@@ -11,7 +11,7 @@ from data.database import (
     RepositoryBuildTrigger,
 )
 from data.model import db_transaction
-from data.queue import WorkQueue
+from data.queue import WorkQueue, queue_name_prefix_match
 
 
 def ask_disable_namespace(username, queue_name):
@@ -22,10 +22,10 @@ def ask_disable_namespace(username, queue_name):
     if not user.enabled:
         print("NOTE: Namespace %s is already disabled" % username)
 
-    queue_prefix = "%s/%s/%%" % (queue_name, username)
+    queue_prefix = "%s/%s/" % (queue_name, username)
     existing_queue_item_count = (
         QueueItem.select()
-        .where(QueueItem.queue_name**queue_prefix)
+        .where(queue_name_prefix_match(queue_prefix))
         .where(
             QueueItem.available == 1,
             QueueItem.retries_remaining > 0,

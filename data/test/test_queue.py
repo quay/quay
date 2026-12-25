@@ -439,3 +439,44 @@ def test_deleted_namespaced_items(queue, transaction_factory):
         now - timedelta(seconds=60), now, ["/anothernamespace"]
     )
     assert count == 0
+
+
+def test_namespace_wildcard_chars_are_matched_literally(transaction_factory, initialized_db):
+    # `_` and `%` are LIKE wildcards. A namespace containing them must only match its own items,
+    # not those of a namespace that happens to fit the pattern (`a_b` vs `axb`).
+    queue = AutoUpdatingQueue(WorkQueue(QUEUE_NAME, transaction_factory, has_namespace=True))
+
+    queue.put(["a_b", "repo", "one"], TEST_MESSAGE_1, available_after=-10)
+    queue.put(["axb", "repo", "one"], TEST_MESSAGE_1, available_after=-10)
+    queue.put(["axb", "repo", "two"], TEST_MESSAGE_2, available_after=-10)
+    queue.put(["c%d", "repo", "one"], TEST_MESSAGE_1, available_after=-10)
+    queue.put(["cxxd", "repo", "one"], TEST_MESSAGE_1, available_after=-10)
+
+    now = datetime.utcnow()
+    since = now - timedelta(seconds=60)
+    assert queue.num_available_jobs_between(since, now, ["/a_b/"]) == 1
+    assert queue.num_available_jobs_between(since, now, ["/axb/"]) == 2
+    assert queue.num_available_jobs_between(since, now, ["/c%d/"]) == 1
+    assert queue.num_alive_jobs(["/a_b/"]) == 1
+    assert queue.num_alive_jobs(["/c%d/"]) == 1
+
+    assert queue.delete_namespaced_items("a_b") == 1
+    assert queue.delete_namespaced_items("c%d") == 1
+
+    assert queue.num_available_jobs_between(since, now, ["/a_b/"]) == 0
+    assert queue.num_available_jobs_between(since, now, ["/axb/"]) == 2
+    assert queue.num_available_jobs_between(since, now, ["/cxxd/"]) == 1
+
+
+def test_queue_name_wildcard_chars_are_matched_literally(transaction_factory, initialized_db):
+    # The queue name is part of the prefix too: an item of `somexqueue` must not be picked up
+    # by `some_queue`.
+    queue = AutoUpdatingQueue(WorkQueue("some_queue", transaction_factory))
+    other = AutoUpdatingQueue(WorkQueue("somexqueue", transaction_factory))
+
+    other.put(["abc"], TEST_MESSAGE_1, available_after=-1)
+    assert queue.get() is None
+
+    queue.put(["abc"], TEST_MESSAGE_2, available_after=-1)
+    assert queue.get().body == TEST_MESSAGE_2
+    assert other.get().body == TEST_MESSAGE_1
