@@ -305,6 +305,32 @@ def test_large_chunks_with_ragged_edge(storage_engine):
     assert storage_engine.get_content("some/chunked/path") == all_data
 
 
+def test_server_side_assembly_with_blob_offsets(storage_engine):
+    """
+    Verifies that server side assembly works with blob offsets.
+    """
+    upload_id, metadata = storage_engine.initiate_chunked_upload()
+
+    all_data = b""
+
+    for _ in range(3):
+        # set the chunk size to the minimum supported chunk size
+        chunk_data = os.urandom(storage_engine.minimum_chunk_size)
+        # the real caller passes chunk's position in the whole blob
+        bytes_written, metadata, error = storage_engine.stream_upload_chunk(
+            upload_id, len(all_data), len(chunk_data), BytesIO(chunk_data), metadata
+        )
+
+        assert error is None
+        assert bytes_written == len(chunk_data)
+        all_data += chunk_data
+
+    storage_engine.complete_chunked_upload(upload_id, "some/chunked/path", metadata)
+
+    # verify that the file was properly written
+    assert storage_engine.get_content("some/chunked/path") == all_data
+
+
 @pytest.mark.parametrize(
     "max_size, parts",
     [
