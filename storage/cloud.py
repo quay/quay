@@ -684,8 +684,14 @@ class _CloudStorage(BaseStorageV2):
                 mpu = self.__initiate_multipart_upload(
                     final_path, content_type=None, content_encoding=None
                 )
+
+                # each chunk is its own object, so copy ranges must start from 0 for each chunk.
+                # the stored offset is the chunk's position in the whole blob.
                 updated_chunks = chain.from_iterable(
-                    [_CloudStorage._rechunk(c, self.maximum_chunk_size) for c in chunk_list]
+                    [
+                        _CloudStorage._rechunk(c._replace(offset=0), self.maximum_chunk_size)
+                        for c in chunk_list
+                    ]
                 )
 
                 # [_PartUpload]
