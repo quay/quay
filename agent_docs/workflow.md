@@ -133,6 +133,15 @@ Four bots interact with PRs. Understanding their roles helps respond correctly.
 | **codecov[bot]** | Coverage reporting | Reports coverage diffs. Project baseline ~72% |
 | **github-actions[bot]** | CI results | Playwright reports, Surge preview links |
 
+> **`redhat-chai-bot` CI diagnostics are preliminary.** Its "CI Fix Needed"
+> comment can be posted before all CI jobs finish, and may report failures that
+> did not happen. Check each claim against the actual GitHub Actions run before
+> investigating it. If it blames the pnpm lockfile, including for pre-commit,
+> open the dependency install step: `Install dependencies` in the web CI jobs,
+> `Install web dependencies` in the pre-commit job. If that step passed, the
+> lockfile diagnosis is wrong or out of date; read the job log for any other
+> failure.
+
 ### CodeRabbit Pre-merge Checks
 
 | Check | What It Validates |
