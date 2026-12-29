@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Optional
 
 import ldap
+from gevent import monkey
+from gevent.threadpool import ThreadPool
 from ldap.controls import SimplePagedResultsControl
 from ldap.filter import escape_filter_chars, filter_format
 
@@ -42,10 +44,71 @@ _DEFAULT_CACHE_MAX_SIZE = 1000  # max entries
 # Error messages that indicate transient/configuration failures - do not cache these
 _TRANSIENT_ERROR_MESSAGES = frozenset(
     [
-        "LDAP Admin dn or password is invalid",
         "Failed to follow referral when looking up username",
     ]
 )
+
+
+class LDAPUnavailableError(Exception):
+    """
+    Raised when LDAP cannot be queried for whatever reason, so the answer to the query is
+    unknown.
+    """
+
+
+_UNAVAILABLE_ERRORS = (
+    ldap.SERVER_DOWN,
+    ldap.TIMEOUT,
+    ldap.CONNECT_ERROR,
+    ldap.UNAVAILABLE,
+    ldap.BUSY,
+)
+
+# libldap does its own network i/o, which gevent cannot interrupt. These calls run in native
+# threads so that a slow LDAP server doesn't stall every other request in the worker.
+_BLOCKING_LDAP_METHODS = frozenset(
+    ["simple_bind_s", "unbind_s", "search_s", "search_ext", "search", "result", "result3"]
+)
+_LDAP_THREADS = 10
+_ldap_threadpool = None
+
+
+def _capture(func, args, kwargs):
+    try:
+        return True, func(*args, **kwargs)
+    except Exception as e:
+        return False, e
+
+
+def _run_ldap_call(func, *args, **kwargs):
+    global _ldap_threadpool
+    if not monkey.is_module_patched("socket"):
+        return func(*args, **kwargs)
+
+    # created on first use, so that each forked gunicorn worker gets its own.
+    if _ldap_threadpool is None:
+        _ldap_threadpool = ThreadPool(_LDAP_THREADS)
+
+    succeeded, value = _ldap_threadpool.apply(_capture, (func, args, kwargs))
+    if not succeeded:
+        raise value
+    return value
+
+
+class _OffloadedConnection:
+    """
+    An LDAP connection whose network calls do not block the gevent loop.
+    """
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def __getattr__(self, name):
+        attr = getattr(self._conn, name)
+        if name not in _BLOCKING_LDAP_METHODS:
+            return attr
+
+        return lambda *args, **kwargs: _run_ldap_call(attr, *args, **kwargs)
 
 
 class _LDAPTraceRedactor:
@@ -489,6 +552,8 @@ class LDAPConnection(object):
         # Must come _after_ all other TLS options
         self._conn.set_option(ldap.OPT_X_TLS_NEWCTX, ldap.OPT_OFF)
 
+        self._conn = _OffloadedConnection(self._conn)
+
         self._conn.simple_bind_s(self._user_dn, self._user_pw)
         return self._conn
 
@@ -732,6 +797,10 @@ class LDAPUsers(FederatedUsers):
                 logger.debug("LDAP referral search exception")
                 return (None, "Username not found")
 
+        except _UNAVAILABLE_ERRORS as ldaperr:
+            logger.debug("Failed to contact LDAP server")
+            raise
+
         except ldap.LDAPError:
             logger.debug("LDAP search exception")
             return (None, "Username not found")
@@ -785,8 +854,10 @@ class LDAPUsers(FederatedUsers):
                 # Filter out pairs without DNs. Some LDAP impls will return such pairs.
                 with_dns = [result for result in results if result.dn]
                 return (with_dns, None)
-        except ldap.INVALID_CREDENTIALS:
-            return (None, "LDAP Admin dn or password is invalid")
+        except ldap.INVALID_CREDENTIALS as e:
+            raise LDAPUnavailableError("LDAP Admin dn or password is invalid") from e
+        except _UNAVAILABLE_ERRORS as e:
+            raise LDAPUnavailableError("LDAP server is unavailable") from e
 
     def _ldap_single_user_search(
         self,
@@ -903,7 +974,12 @@ class LDAPUsers(FederatedUsers):
         Looks up a username or email in LDAP.
         """
         logger.debug("Looking up LDAP username or email %s", username_or_email)
-        found_user, err_msg = self._ldap_single_user_search(username_or_email)
+
+        try:
+            found_user, err_msg = self._ldap_single_user_search(username_or_email)
+        except LDAPUnavailableError as e:
+            return (None, str(e))
+
         if err_msg is not None:
             return (None, err_msg)
 
@@ -919,7 +995,12 @@ class LDAPUsers(FederatedUsers):
             return (None, self.federated_service, "Empty query")
 
         logger.debug("Got query %s with limit %s", query, limit)
-        results, err_msg = self._ldap_user_search(query, limit=limit, suffix="*")
+
+        try:
+            results, err_msg = self._ldap_user_search(query, limit=limit, suffix="*")
+        except LDAPUnavailableError as e:
+            return (None, self.federated_service, str(e))
+
         if err_msg is not None:
             return (None, self.federated_service, err_msg)
 
@@ -955,7 +1036,11 @@ class LDAPUsers(FederatedUsers):
         if not password:
             return (None, "Anonymous binding not allowed.")
 
-        found_user, err_msg = self._ldap_single_user_search(username_or_email)
+        try:
+            found_user, err_msg = self._ldap_single_user_search(username_or_email)
+        except LDAPUnavailableError as e:
+            return (None, str(e))
+
         if found_user is None:
             return (None, err_msg)
 
@@ -964,7 +1049,15 @@ class LDAPUsers(FederatedUsers):
         logger.debug("DN %s found: %s", found_dn, _redact_password_attributes(found_response))
 
         # First validate the password by binding as the user
-        if not self._verify_password(found_dn, password):
+        try:
+            password_ok = self._verify_password(found_dn, password)
+        except ldap.INVALID_CREDENTIALS:
+            # wrong password for the admin bind user returns None with the error message
+            return (None, "LDAP Admin dn or password is invalid")
+        except _UNAVAILABLE_ERRORS:
+            return (None, "LDAP server is unavailable")
+
+        if not password_ok:
             logger.debug("Invalid LDAP credentials")
             return (None, "Invalid username or password.")
 

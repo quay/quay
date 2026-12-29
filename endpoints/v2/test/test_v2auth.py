@@ -564,3 +564,32 @@ def test_unauthorized_build_route_push_is_downscoped(app, client):
     token = decode_bearer_token(response.json["token"], instance_keys, original_app.config)
     assert "push" not in token["access"][0]["actions"]
     assert model.repository.get_repository("buynlarge", name) is None
+
+
+def test_robot_push_on_create_skips_restricted_user_lookup(app, client):
+    """
+    Verifies that we no longer call restricted users lookup for robot accounts.
+    """
+    params = {
+        "service": original_app.config["SERVER_HOSTNAME"],
+        "scope": "repository:devtable/newrobotrepo:push",
+    }
+
+    robot = "devtable+dtrobot"
+
+    with (
+        patch("features.RESTRICTED_USERS", FeatureNameValue("RESTRICTED_USERS", True)),
+        patch("endpoints.v2.v2auth.usermanager.is_restricted_user") as is_restricted_user,
+    ):
+        conduct_call(
+            client,
+            "v2.generate_registry_jwt",
+            url_for,
+            "GET",
+            params,
+            {},
+            200,
+            headers={"Authorization": gen_basic_auth(robot, get_robot_password(robot))},
+        )
+
+    is_restricted_user.assert_not_called()

@@ -351,8 +351,11 @@ def _authorize_or_downscope_request(scope_param, has_valid_auth_context):
             elif (
                 features.RESTRICTED_USERS
                 and user is not None
-                and usermanager.is_restricted_user(user.username)
+                # make sure we run the username check before executing usermanager,
+                # logical AND will short circuit on the first statement that is false,
+                # for robot accounts the username is not equal to namespace due to the suffix
                 and user.username == namespace
+                and usermanager.is_restricted_user(user.username)
             ):
                 logger.debug("Restricted users cannot create repository %s/%s", namespace, reponame)
 
@@ -385,8 +388,9 @@ def _authorize_or_downscope_request(scope_param, has_valid_auth_context):
                 ):
                     if (
                         features.RESTRICTED_USERS
-                        and usermanager.is_restricted_user(user.username)
+                        # same argument as before
                         and user.username == namespace
+                        and usermanager.is_restricted_user(user.username)
                     ):
                         logger.debug(
                             "Restricted users cannot create repository %s/%s", namespace, reponame
