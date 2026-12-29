@@ -15,7 +15,7 @@ overrides:
   '@patternfly/react-core': ^6.0.0
   '@patternfly/react-icons': ^6.0.0
   '@patternfly/react-table': ^6.0.0
-  node-forge: 1.4.3
+  node-forge: 1.5.0
   minimatch: 3.1.5
   svgo: 4.0.1
   immutable: ^5.1.8
@@ -4450,8 +4450,8 @@ packages:
       encoding:
         optional: true
 
-  node-forge@1.4.3:
-    resolution: {integrity: sha512-P6wzfh6t70avmV8FrVEAd/36sOPJQ+hkaJVX1Laap9J/77m7M0eyozDvc8SwnDf4P7MP94gwbAAo0rg3YVXT+g==}
+  node-forge@1.5.0:
+    resolution: {integrity: sha512-tgu4P1sZf7VLoFb6MYApMTG1R2wEItBN7GFtY180fgwO7ePGH7yIzRK97YsRiRJJZZTwEFOHnz+naCvz8DJgMQ==}
     engines: {node: '>= 6.13.0'}
 
   node-releases@2.0.53:
@@ -11178,7 +11178,7 @@ snapshots:
     dependencies:
       whatwg-url: 5.0.0
 
-  node-forge@1.4.3: {}
+  node-forge@1.5.0: {}
 
   node-releases@2.0.53: {}
 
@@ -12042,7 +12042,7 @@ snapshots:
   selfsigned@2.4.1:
     dependencies:
       '@types/node-forge': 1.3.14
-      node-forge: 1.4.3
+      node-forge: 1.5.0
 
   semver@6.3.1: {}
 
