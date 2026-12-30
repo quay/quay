@@ -735,7 +735,7 @@ def _upload(repo_ref, content):
     return blob
 
 
-def _oci_manifest(repo_ref, config, config_media_type, annotations=None):
+def _oci_manifest(repo_ref, config, config_media_type, annotations=None, subject=None):
     config_blob = _upload(repo_ref, json.dumps(config).encode("utf-8"))
     layer_blob = _upload(repo_ref, b"hello\n")
 
@@ -758,6 +758,9 @@ def _oci_manifest(repo_ref, config, config_media_type, annotations=None):
 
     if annotations is not None:
         manifest["annotations"] = annotations
+
+    if subject is not None:
+        manifest["subject"] = subject
 
     return json.dumps(manifest).encode("utf-8")
 
@@ -872,3 +875,127 @@ def test_push_oci_index_with_non_string_annotation_is_rejected(client, app):
     assert "annotation values must be strings: x" in error["detail"]["message"]
     assert not Manifest.select().where(Manifest.digest == digest).exists()
     assert registry_model.get_repo_tag(repo_ref, "index") is None
+
+
+def test_push_oci_manifest_with_subject_field_returns_subject_header(client, app):
+    """
+    Quay supports the referrers API and per OCI spec must return the OCI-Subject header
+    if support for referrers is enabled.
+    """
+    repo_ref = registry_model.lookup_repository("devtable", "simple")
+    data = b"hello world!"
+    subject_digest = sha256_digest(data)
+    subject = {
+        "digest": subject_digest,
+        "size": len(data),
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    }
+
+    manifest_bytes = _oci_manifest(
+        repo_ref, IMAGE_CONFIG, OCI_IMAGE_CONFIG_CONTENT_TYPE, None, subject
+    )
+    manifest_digest = sha256_digest(manifest_bytes)
+
+    headers = _push_headers()
+    headers["Content-Type"] = OCI_IMAGE_MANIFEST_CONTENT_TYPE
+    rv = client.put(
+        url_for(
+            "v2.write_manifest_by_digest",
+            repository="devtable/simple",
+            manifest_ref=manifest_digest,
+        ),
+        data=manifest_bytes,
+        headers=headers,
+    )
+
+    assert rv.status_code == 201, rv.data
+    assert rv.headers.get("OCI-Subject", None) == subject_digest
+
+
+def test_push_oci_manifest_with_subject_field_via_tag_returns_subject_header(client, app):
+    """
+    Same as the previous test except we now use a tag instead of a manifest digest during push.
+    """
+    repo_ref = registry_model.lookup_repository("devtable", "simple")
+    data = b"hello world!"
+    subject_digest = sha256_digest(data)
+    subject = {
+        "digest": subject_digest,
+        "size": len(data),
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    }
+
+    manifest_bytes = _oci_manifest(
+        repo_ref, IMAGE_CONFIG, OCI_IMAGE_CONFIG_CONTENT_TYPE, None, subject
+    )
+
+    headers = _push_headers()
+    headers["Content-Type"] = OCI_IMAGE_MANIFEST_CONTENT_TYPE
+    rv = client.put(
+        url_for(
+            "v2.write_manifest_by_tagname",
+            repository="devtable/simple",
+            manifest_ref="subject-field",
+        ),
+        data=manifest_bytes,
+        headers=headers,
+    )
+
+    assert rv.status_code == 201, rv.data
+    assert rv.headers.get("OCI-Subject", None) == subject_digest
+
+
+def test_push_oci_manifest_without_subject_does_not_contain_subject_field(client, app):
+    repo_ref = registry_model.lookup_repository("devtable", "simple")
+    manifest_bytes = _oci_manifest(
+        repo_ref, IMAGE_CONFIG, OCI_IMAGE_CONFIG_CONTENT_TYPE, None, None
+    )
+    digest = sha256_digest(manifest_bytes)
+
+    headers = _push_headers()
+    headers["Content-Type"] = OCI_IMAGE_MANIFEST_CONTENT_TYPE
+
+    rv = client.put(
+        url_for("v2.write_manifest_by_digest", repository="devtable/simple", manifest_ref=digest),
+        data=manifest_bytes,
+        headers=headers,
+    )
+
+    assert rv.status_code == 201, rv.data
+    assert rv.headers.get("OCI-Subject", None) is None
+
+
+def test_push_oci_manifest_with_subject_field_does_not_return_subject_header_if_referrers_disabled(
+    client, app
+):
+    """
+    Header must not be returned if the referrers API is turned off.
+    """
+    repo_ref = registry_model.lookup_repository("devtable", "simple")
+    data = b"hello world!"
+    subject_digest = sha256_digest(data)
+    subject = {
+        "digest": subject_digest,
+        "size": len(data),
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    }
+
+    manifest_bytes = _oci_manifest(
+        repo_ref, IMAGE_CONFIG, OCI_IMAGE_CONFIG_CONTENT_TYPE, None, subject
+    )
+    digest = sha256_digest(manifest_bytes)
+
+    headers = _push_headers()
+    headers["Content-Type"] = OCI_IMAGE_MANIFEST_CONTENT_TYPE
+
+    with patch("features.REFERRERS_API", False):
+        rv = client.put(
+            url_for(
+                "v2.write_manifest_by_digest", repository="devtable/simple", manifest_ref=digest
+            ),
+            data=manifest_bytes,
+            headers=headers,
+        )
+
+    assert rv.status_code == 201, rv.data
+    assert rv.headers.get("OCI-Subject", None) is None
