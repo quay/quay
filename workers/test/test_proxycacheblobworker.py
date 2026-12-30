@@ -1,3 +1,4 @@
+import json
 import os
 from unittest.mock import MagicMock, patch
 
@@ -121,6 +122,87 @@ def test_process_queue_with_deleted_repository(proxy_cache_blob_worker, initiali
 
     # assert that mock_proxy_model is not called
     mock_proxy_model.assert_not_called()
+
+
+def test_process_queue_item_enqueues_blobs_for_replication(proxy_cache_blob_worker, initialized_db):
+    """
+    If storage replication is turned on, every blob downloaded by the proxy cache blob worker should be
+    enqueued for replication to all storage engines.
+    """
+    from app import image_replication_queue
+    from data.database import ImageStorage, Manifest, ManifestBlob, MediaType
+
+    orgname = "testorg"
+    user = get_user("devtable")
+    org = create_organization(orgname, f"{orgname}@devtable.com", user)
+    org.save()
+
+    create_proxy_cache_config(
+        org_name=orgname,
+        upstream_registry="quay.io",
+        expiration_s=3600,
+    )
+
+    repo = create_repository(orgname, "test_repo", user)
+    assert repo is not None
+    repo_id = repo.id
+
+    blob_data = os.urandom(1024)
+    digest = sha256_digest(blob_data)
+    blob = ImageStorage.create(content_checksum=digest, image_size=len(blob_data))
+    assert blob is not None
+
+    # Get or create media type for manifest
+    media_type, _ = MediaType.get_or_create(name="application/vnd.oci.image.manifest.v1+json")
+    assert media_type is not None
+
+    manifest_bytes = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {
+                "digest": "sha256:abcd1234",
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "size": 1234,
+            },
+            "layers": [
+                {
+                    "digest": digest,
+                    "size": len(blob_data),
+                    "mediaType": "application/vnd.oci.image.layer.v1.tar",
+                },
+            ],
+        }
+    ).encode("utf-8")
+
+    # Create a test manifest
+    manifest = Manifest.create(
+        digest=sha256_digest(manifest_bytes),
+        manifest_bytes=manifest_bytes,
+        media_type=media_type,
+        repository=repo,
+    )
+    assert manifest is not None
+
+    # link created blob with the manifest
+    assert ManifestBlob.create(manifest=manifest, blob=blob, repository=repo)
+
+    job_details = {
+        "repo_id": repo_id,
+        "namespace": orgname,
+        "digest": digest,
+        "username": user.username,
+    }
+
+    with patch("features.STORAGE_REPLICATION", True):
+        with patch.object(ProxyModel, "_download_blob", return_value=None):
+            proxy_cache_blob_worker.process_queue_item(job_details)
+
+    found = image_replication_queue.get()
+    assert found is not None
+    body = json.loads(found["body"])
+
+    assert body["storage_id"] == blob.uuid
 
 
 def test_process_queue_item_with_username(proxy_cache_blob_worker, initialized_db):

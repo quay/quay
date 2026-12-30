@@ -20,6 +20,7 @@ from data.registry_model.datatypes import RepositoryReference
 from data.registry_model.registry_proxy_model import ProxyModel
 from util.locking import GlobalLock
 from util.log import logfile_path
+from util.registry.replication import queue_storage_replication
 from workers.gunicorn_worker import GunicornWorker
 from workers.queueworker import (
     JobException,
@@ -143,6 +144,12 @@ class ProxyCacheBlobWorker(QueueWorker):
                 # Check if this blob completes all blobs for any manifest
                 # If so, reset the security status to allow Clair scanning
                 self._reset_security_status_if_complete(digest, repo_id)
+
+                # enqueue blob for georeplication if georeplication is turned on
+                if features.STORAGE_REPLICATION:
+                    blob = registry_proxy_model._lookup_blob_by_digest(repo_ref, digest)
+                    if blob is not None:
+                        queue_storage_replication(namespace_name, blob)
 
             except:
                 logger.exception(
