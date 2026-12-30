@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from io import StringIO
 from unittest.mock import MagicMock
 
+import gevent
 import ldap
 from ldap.filter import filter_format
 from mock import patch
@@ -1637,6 +1638,39 @@ class TestLDAPConnectionPoolEdgeCases(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 _run_ldap_call(int, "not a number")
+
+
+class TestLDAPHealthCheckers(unittest.TestCase):
+    def test_ping_reports_unavailable_ldap(self):
+        """
+        Ping must report failing LDAP in its message so that health checks can report it
+        further.
+        """
+        cases = [
+            (ldap.SERVER_DOWN(), "LDAP server is unavailable"),
+            (ldap.INVALID_CREDENTIALS(), "LDAP Admin dn or password is invalid"),
+        ]
+
+        for error, expected in cases:
+            with mock_ldap() as users:
+                with patch.object(users._health_check_builder, "get_connection", side_effect=error):
+                    self.assertEqual((False, expected), users.ping())
+
+    def test_ping_gives_up_on_a_slow_server_without_piling_up_checks(self):
+        started = []
+
+        def slow_check():
+            started.append(True)
+            gevent.sleep(1)
+
+        with mock_ldap() as users:
+            with patch("data.users.externalldap._PING_TIMEOUT", 0.05):
+                with patch.object(users, "_check_new_connection", side_effect=slow_check):
+                    expected = (False, "LDAP server is unavailable")
+                    self.assertEqual(expected, users.ping())
+                    self.assertEqual(expected, users.ping())
+
+        self.assertEqual(1, len(started))
 
 
 class TestLDAPPasswordRedaction(unittest.TestCase):

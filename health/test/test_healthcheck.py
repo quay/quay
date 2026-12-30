@@ -123,3 +123,29 @@ class TestCheckInstanceRespectsSkips:
             checker.check_instance()
 
         mock_check_all.assert_called_once_with(app, ["redis", "storage", "auth"], for_instance=True)
+
+
+@pytest.mark.parametrize(
+    ("auth_type", "database_ok", "expected_code"),
+    [
+        ("LDAP", True, 200),
+        ("LDAP", False, 503),
+        ("Keystone", True, 503),
+    ],
+)
+def test_only_ldap_failure_is_tolerated(auth_type, database_ok, expected_code):
+    app = _make_app_config()
+    checker = HealthCheck(app, MagicMock(provider_id="test"), MagicMock(local_key_id="kid"))
+    statuses = {"auth": (False, "down"), "database": (database_ok, None)}
+
+    with (
+        patch.dict(app.config, {"AUTHENTICATION_TYPE": auth_type}),
+        patch(
+            "health.healthcheck.SuperUserPermission",
+        ),
+    ):
+        with app.test_request_context():
+            data, code = checker.calculate_overall_health(statuses)
+
+    assert code == expected_code
+    assert data["services"]["auth"] is False

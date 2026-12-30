@@ -62,6 +62,7 @@ class HealthCheck(object):
         Returns true if and only if all the given service statuses report as healthy.
         """
         is_healthy = True
+        is_partially_healthy = True
         notes = notes or []
 
         service_statuses_bools = {}
@@ -82,6 +83,16 @@ class HealthCheck(object):
 
             if skip and service_name in skip:
                 notes.append("%s skipped in compute health" % service_name)
+                continue
+
+            # restating quay can't fix LDAP, and robot accounts and db tokens keep working.
+            if (
+                not status
+                and service_name == "auth"
+                and self.app.config.get("AUTHENTICATION_TYPE") == "LDAP"
+            ):
+                logger.warning("[DEGRADED HEALTH CHECK] LDAP: %s", message)
+                notes.append("LDAP failure ignored in compute health")
                 continue
 
             is_healthy = is_healthy and status

@@ -226,7 +226,15 @@ def _conduct_oauth_login(
         user_obj, err = auth_system.link_user(lookup_value)
         if err is not None:
             logger.debug("%s %s not found: %s", bound_field_name, lookup_value, err)
-            msg = "%s %s not found in backing auth system" % (bound_field_name, lookup_value)
+
+            # imported here because data.users imports this module
+            from data.users.externalldap import LDAP_OUTAGE_ERRORS
+
+            if err in LDAP_OUTAGE_ERRORS:
+                msg = "Your account can't be linked while LDAP is unavailable. Try again later."
+            else:
+                msg = "%s %s not found in backing auth system" % (bound_field_name, lookup_value)
+
             return _oauthresult(service_name=service_name, error_message=msg)
 
         # Found an existing user. Bind their internal auth account to this service as well.

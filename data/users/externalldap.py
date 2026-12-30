@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Callable, Optional
 
+import gevent
 import ldap
 from gevent import monkey
 from gevent.threadpool import ThreadPool
@@ -41,12 +42,28 @@ _DEFAULT_KEEPALIVE_PROBES = 3
 _DEFAULT_CACHE_TTL = 60  # seconds
 _DEFAULT_CACHE_MAX_SIZE = 1000  # max entries
 
+# Defines the LDAP health check timeout in seconds, needs to be less than 10 seconds
+# which is the operator probe limit.
+_PING_TIMEOUT = 5.0
+
 # Error messages that indicate transient/configuration failures - do not cache these
 _TRANSIENT_ERROR_MESSAGES = frozenset(
     [
         "Failed to follow referral when looking up username",
     ]
 )
+
+# libldap does its own network i/o, which gevent cannot interrupt. These calls run in native
+# threads so that a slow LDAP server doesn't stall every other request in the worker.
+_BLOCKING_LDAP_METHODS = frozenset(
+    ["simple_bind_s", "unbind_s", "search_s", "search_ext", "search", "result", "result3"]
+)
+_LDAP_THREADS = 10
+_ldap_threadpool = None
+
+LDAP_BAD_ADMIN_CREDENTIALS = "LDAP Admin dn or password is invalid"
+LDAP_UNREACHABLE = "LDAP server is unavailable"
+LDAP_OUTAGE_ERRORS = frozenset([LDAP_BAD_ADMIN_CREDENTIALS, LDAP_UNREACHABLE])
 
 
 class LDAPUnavailableError(Exception):
@@ -63,14 +80,6 @@ _UNAVAILABLE_ERRORS = (
     ldap.UNAVAILABLE,
     ldap.BUSY,
 )
-
-# libldap does its own network i/o, which gevent cannot interrupt. These calls run in native
-# threads so that a slow LDAP server doesn't stall every other request in the worker.
-_BLOCKING_LDAP_METHODS = frozenset(
-    ["simple_bind_s", "unbind_s", "search_s", "search_ext", "search", "result", "result3"]
-)
-_LDAP_THREADS = 10
-_ldap_threadpool = None
 
 
 def _capture(func, args, kwargs):
@@ -604,6 +613,9 @@ class LDAPUsers(FederatedUsers):
             referrals=ldap_referrals,
         )
 
+        # builder for a non-pooled health checker
+        self._health_check_builder = builder
+
         if connection_pooling:
             self._ldap = LDAPConnectionPool(
                 builder, pool_size, pool_max_wait, pool_connection_lifetime
@@ -639,6 +651,8 @@ class LDAPUsers(FederatedUsers):
         # Create the set of full DN paths.
         self._user_dns = [get_full_rdn(relative_dn) for relative_dn in relative_user_dns]
         self._base_dn = ",".join(base_dn)
+
+        self._pending_ping = None
 
     def _cache_key(self, prefix: str, username_or_email: str) -> str:
         """Generate a safe cache key by hashing the username/email."""
@@ -855,9 +869,9 @@ class LDAPUsers(FederatedUsers):
                 with_dns = [result for result in results if result.dn]
                 return (with_dns, None)
         except ldap.INVALID_CREDENTIALS as e:
-            raise LDAPUnavailableError("LDAP Admin dn or password is invalid") from e
+            raise LDAPUnavailableError(LDAP_BAD_ADMIN_CREDENTIALS) from e
         except _UNAVAILABLE_ERRORS as e:
-            raise LDAPUnavailableError("LDAP server is unavailable") from e
+            raise LDAPUnavailableError(LDAP_UNREACHABLE) from e
 
     def _ldap_single_user_search(
         self,
@@ -913,17 +927,38 @@ class LDAPUsers(FederatedUsers):
 
         return (UserInformation(username=username, email=email, id=username), None)
 
-    def ping(self):
+    def _check_new_connection(self):
+        """
+        Spawns a new non-pooled connection towards LDAP to check if it's available.
+
+        We want a new connection here on every health check, just like in database's case.
+        Pooled connections are already established and binds might work on them still, which
+        would skew the results of the health check.
+        """
         try:
-            with self._ldap.get_connection():
+            with self._health_check_builder.get_connection():
                 pass
         except ldap.INVALID_CREDENTIALS:
-            return (False, "LDAP Admin dn or password is invalid")
+            return (False, LDAP_BAD_ADMIN_CREDENTIALS)
         except ldap.LDAPError as lde:
-            logger.exception("Exception when trying to health check LDAP")
-            return (False, str(lde))
+            logger.debug("LDAP health check error: %s", lde)
+            return (False, LDAP_UNREACHABLE)
 
+        logger.debug("LDAP healthy")
         return (True, None)
+
+    def ping(self):
+        """
+        Returns whether a new connection to LDAP can be opened and bound as the admin,
+        waiting no longer than _PING_TIMEOUT for the answer.
+        """
+        if self._pending_ping is None or self._pending_ping.ready():
+            self._pending_ping = gevent.spawn(self._check_new_connection)
+
+        try:
+            return self._pending_ping.get(timeout=_PING_TIMEOUT)
+        except gevent.Timeout:
+            return (False, LDAP_UNREACHABLE)
 
     def at_least_one_user_exists(self, filter_superusers=False, filter_restricted_users=False):
         logger.debug("Checking if any users exist in LDAP")
@@ -967,7 +1002,7 @@ class LDAPUsers(FederatedUsers):
 
             return (False, None)
         except ldap.INVALID_CREDENTIALS:
-            return (None, "LDAP Admin dn or password is invalid")
+            return (None, LDAP_BAD_ADMIN_CREDENTIALS)
 
     def get_user(self, username_or_email):
         """
@@ -1053,9 +1088,9 @@ class LDAPUsers(FederatedUsers):
             password_ok = self._verify_password(found_dn, password)
         except ldap.INVALID_CREDENTIALS:
             # wrong password for the admin bind user returns None with the error message
-            return (None, "LDAP Admin dn or password is invalid")
+            return (None, LDAP_BAD_ADMIN_CREDENTIALS)
         except _UNAVAILABLE_ERRORS:
-            return (None, "LDAP server is unavailable")
+            return (None, LDAP_UNREACHABLE)
 
         if not password_ok:
             logger.debug("Invalid LDAP credentials")
@@ -1090,7 +1125,7 @@ class LDAPUsers(FederatedUsers):
             with self._ldap.get_connection():
                 pass
         except ldap.INVALID_CREDENTIALS:
-            return (None, "LDAP Admin dn or password is invalid")
+            return (None, LDAP_BAD_ADMIN_CREDENTIALS)
 
         group_dn = group_lookup_args["group_dn"]
         memberof_attr = self._memberof_attr
