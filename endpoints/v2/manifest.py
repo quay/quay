@@ -370,17 +370,23 @@ def write_manifest_by_digest(namespace_name, repo_name, manifest_ref):
     if features.STORAGE_REPLICATION:
         _enqueue_blobs_for_replication(manifest, storage, namespace_name)
 
+    headers = {
+        "Docker-Content-Digest": manifest.digest,
+        "Location": url_for(
+            "v2.fetch_manifest_by_digest",
+            repository="%s/%s" % (namespace_name, repo_name),
+            manifest_ref=manifest.digest,
+        ),
+    }
+
+    # check if manifest has a subject field
+    if parsed.subject is not None and features.REFERRERS_API:
+        headers["OCI-Subject"] = parsed.subject.digest
+
     return Response(
         "OK",
         status=201,
-        headers={
-            "Docker-Content-Digest": manifest.digest,
-            "Location": url_for(
-                "v2.fetch_manifest_by_digest",
-                repository="%s/%s" % (namespace_name, repo_name),
-                manifest_ref=manifest.digest,
-            ),
-        },
+        headers=headers,
     )
 
 
@@ -487,6 +493,19 @@ def _write_manifest_and_log(namespace_name, repo_name, tag_name, manifest_impl):
         if features.STORAGE_REPLICATION:
             _enqueue_blobs_for_replication(manifest, storage, namespace_name)
 
+        headers = {
+            "Docker-Content-Digest": manifest.digest,
+            "Location": url_for(
+                "v2.fetch_manifest_by_digest",
+                repository="%s/%s" % (namespace_name, repo_name),
+                manifest_ref=manifest.digest,
+            ),
+        }
+
+        # check if the manifest contains a subject field
+        if manifest_impl.subject is not None and features.REFERRERS_API:
+            headers["OCI-Subject"] = manifest_impl.subject.digest
+
         track_and_log("push_repo", repository_ref, tag=tag_name, mediaType=manifest.media_type)
         spawn_notification(repository_ref, "repo_push", {"updated_tags": [tag_name]})
         image_pushes.labels("v2", 201, manifest.media_type).inc()
@@ -494,14 +513,7 @@ def _write_manifest_and_log(namespace_name, repo_name, tag_name, manifest_impl):
         return Response(
             "OK",
             status=201,
-            headers={
-                "Docker-Content-Digest": manifest.digest,
-                "Location": url_for(
-                    "v2.fetch_manifest_by_digest",
-                    repository="%s/%s" % (namespace_name, repo_name),
-                    manifest_ref=manifest.digest,
-                ),
-            },
+            headers=headers,
         )
 
 

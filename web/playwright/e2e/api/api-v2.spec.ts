@@ -670,10 +670,12 @@ function ociManifest(
   config: {digest: string; size: number},
   configMediaType: string,
   layer: {digest: string; size: number},
+  subject?: {digest: string; size: number; mediaType: string},
 ): string {
   return JSON.stringify({
     schemaVersion: 2,
     mediaType: OCI_IMAGE_MANIFEST,
+    ...(subject ? {subject} : {}),
     config: {mediaType: configMediaType, ...config},
     layers: [{mediaType: OCI_LAYER, ...layer}],
   });
@@ -755,6 +757,91 @@ test.describe('V2 Manifest Validation', {tag: ['@api', '@v2']}, () => {
       expect(acceptedTag.headers()['docker-content-digest']).toBe(
         sha256Digest(Buffer.from(artifactManifest)),
       );
+    },
+  );
+
+  test(
+    'pushing a manifest with a subject field returns the OCI-Subject header',
+    {tag: '@feature:REFERRERS_API'},
+    async ({api, request, cachedQuayConfig}) => {
+      const {username, password} = getTestUsers(cachedQuayConfig).user;
+      const repo = await api.repository(undefined, 'v2-subject');
+
+      const v2Token = await getV2Token(
+        request,
+        API_URL,
+        username,
+        password,
+        `repository:${repo.fullName}:push,pull`,
+      );
+
+      const headers = {authorization: `Bearer ${v2Token}`};
+      const manifestUrl = (ref: string) =>
+        `${API_URL}/v2/${repo.fullName}/manifests/${ref}`;
+
+      // push a base image manifest; this is the "subject" the next manifest will refer to.
+      const baseConfig = await uploadBlob(
+        request,
+        repo.fullName,
+        headers,
+        Buffer.from(
+          JSON.stringify({
+            architecture: 'amd64',
+            os: 'linux',
+            rootfs: {type: 'layers', diff_ids: []},
+          }),
+        ),
+      );
+
+      const baseLayer = await uploadBlob(
+        request,
+        repo.fullName,
+        headers,
+        Buffer.from(`hello\n`),
+      );
+
+      const baseManifest = ociManifest(baseConfig, OCI_IMAGE_CONFIG, baseLayer);
+      const basePush = await request.put(manifestUrl('base'), {
+        headers: {...headers, 'Content-Type': OCI_IMAGE_MANIFEST},
+        data: baseManifest,
+      });
+
+      expect(basePush.status()).toBe(201);
+      // the base push has no subject field so we expect none to be returned
+      expect(basePush.headers()['oci-subject']).toBeUndefined();
+
+      const baseDigest = sha256Digest(Buffer.from(baseManifest));
+      const baseSize = Buffer.byteLength(baseManifest);
+
+      // push a referrer manifest whose subject points to the base manifest
+      const referrerConfig = await uploadBlob(
+        request,
+        repo.fullName,
+        headers,
+        Buffer.from('{}'),
+      );
+
+      const referrerLayer = await uploadBlob(
+        request,
+        repo.fullName,
+        headers,
+        Buffer.from(`some fake content\n`),
+      );
+
+      const referrerManifest = ociManifest(
+        referrerConfig,
+        'application/vnd.example.sbom.config.v1+json',
+        referrerLayer,
+        {digest: baseDigest, size: baseSize, mediaType: OCI_IMAGE_MANIFEST},
+      );
+
+      const referrerPush = await request.put(manifestUrl('referrer'), {
+        headers: {...headers, 'Content-Type': OCI_IMAGE_MANIFEST},
+        data: referrerManifest,
+      });
+
+      expect(referrerPush.status()).toBe(201);
+      expect(referrerPush.headers()['oci-subject']).toBe(baseDigest);
     },
   );
 });
