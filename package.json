@@ -86,13 +86,13 @@
     "follow-redirects": ">=1.16.1",
     "body-parser": ">=1.20.9",
     "engine.io": {
-      "ws": "8.23.0"
+      "ws": "8.23.4"
     },
     "socket.io-adapter": {
-      "ws": "8.23.0"
+      "ws": "8.23.4"
     },
     "webpack-bundle-analyzer": {
-      "ws": "6.2.7"
+      "ws": "6.2.9"
     }
   }
 }
