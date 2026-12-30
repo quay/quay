@@ -1,10 +1,13 @@
 import os
 from datetime import datetime, timedelta
 
+import ldap
 import pytest
-from mock import patch
+from mock import MagicMock, patch
 
+from app import app as _app  # noqa: F401, must be imported before data.users
 from data import database, model
+from data.users.externalldap import LDAPUnavailableError
 from data.users.federated import FederatedUsers, UserInformation
 from data.users.teamsync import sync_team, sync_teams_to_groups
 from test.fixtures import *
@@ -199,10 +202,10 @@ def test_syncing(
 
     # Add the existing starting members to the team.
     for starting_member in starting_membership:
-        (quay_username, fakeauth_username) = starting_member
+        quay_username, fakeauth_username = starting_member
         if "+" in quay_username:
             # Add a robot.
-            (_, shortname) = parse_robot_username(quay_username)
+            _, shortname = parse_robot_username(quay_username)
             robot, _ = model.user.create_robot(shortname, org)
             model.team.add_user_to_team(robot, sync_team_info.team)
         else:
@@ -380,3 +383,39 @@ def test_get_stale_team_for_unsupported_login_service(initialized_db):
 
     updated_sync_info = model.team.get_team_sync_information("testorg", "team1")
     assert updated_sync_info.last_updated is None
+
+
+def test_group_iteration_raises_when_a_search_fails(app):
+    with mock_ldap() as users:
+        conn = MagicMock()
+        conn.result3.side_effect = ldap.SERVER_DOWN()
+        with patch.object(users, "_ldap") as pool:
+            pool.get_connection.return_value.__enter__.return_value = conn
+            members, err = users.iterate_group_members({"group_dn": "cn=AwesomeFolk"})
+            assert err is None
+
+            with pytest.raises(LDAPUnavailableError):
+                list(members)
+
+
+def test_teamsync_keeps_members_when_ldap_fails(app):
+    with mock_ldap() as auth:
+        org = model.organization.get_organization("buynlarge")
+        team = model.team.create_team("synced3", org, "member", "Some synced team.")
+        sync_info = model.team.set_team_syncing(
+            team, auth.federated_service, {"group_dn": "cn=AwesomeFolk"}
+        )
+
+        assert sync_team(auth, sync_info)
+
+        sync_info = model.team.get_team_sync_information("buynlarge", "synced3")
+        members_before = {u.id for u in model.team.list_team_users(sync_info.team)}
+
+        def failing_members():
+            raise LDAPUnavailableError("LDAP server is unavailable")
+            yield
+
+        with patch.object(auth, "iterate_group_members", return_value=(failing_members(), None)):
+            assert not sync_team(auth, sync_info)
+
+        assert {u.id for u in model.team.list_team_users(sync_info.team)} == members_before

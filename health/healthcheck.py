@@ -62,7 +62,6 @@ class HealthCheck(object):
         Returns true if and only if all the given service statuses report as healthy.
         """
         is_healthy = True
-        is_partially_healthy = True
         notes = notes or []
 
         service_statuses_bools = {}
@@ -85,7 +84,7 @@ class HealthCheck(object):
                 notes.append("%s skipped in compute health" % service_name)
                 continue
 
-            # restating quay can't fix LDAP, and robot accounts and db tokens keep working.
+            # restarting quay can't fix LDAP, and robot accounts and db tokens keep working.
             if (
                 not status
                 and service_name == "auth"

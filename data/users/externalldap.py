@@ -1117,6 +1117,8 @@ class LDAPUsers(FederatedUsers):
             if not next(it, False):
                 return (False, "Group does not exist or is empty")
             return (True, None)
+        except LDAPUnavailableError as e:
+            return (False, str(e))
         finally:
             it.close()
 
@@ -1126,11 +1128,16 @@ class LDAPUsers(FederatedUsers):
                 pass
         except ldap.INVALID_CREDENTIALS:
             return (None, LDAP_BAD_ADMIN_CREDENTIALS)
+        except ldap.LDAPError:
+            return (None, LDAP_UNREACHABLE)
 
         group_dn = group_lookup_args["group_dn"]
         memberof_attr = self._memberof_attr
         page_size = page_size or _DEFAULT_PAGE_SIZE
-        return (self._iterate_members(group_dn, memberof_attr, page_size, disable_pagination), None)
+        return (
+            self._iterate_members_or_fail(group_dn, memberof_attr, page_size, disable_pagination),
+            None,
+        )
 
     def is_superuser(self, username_or_email: str) -> bool:
         return self._cached_permission_check(
@@ -1179,7 +1186,20 @@ class LDAPUsers(FederatedUsers):
         has_restricted_users, _ = self.at_least_one_user_exists(filter_restricted_users=True)
         return has_restricted_users
 
+    def _iterate_members_or_fail(self, *args):
+        """
+        Iterates through all members of a specific group. If any errors are raised, ensure that
+        the partially returned result is not used (all or nothing).
+        """
+        try:
+            yield from self._iterate_members(*args)
+        except ldap.LDAPError as e:
+            raise LDAPUnavailableError(LDAP_UNREACHABLE) from e
+
     def _iterate_members(self, group_dn, memberof_attr, page_size, disable_pagination):
+        """
+        Iterates through members of a provided group dn, raising an error if it occurs.
+        """
         has_pagination = not (self._force_no_pagination or disable_pagination)
         with self._ldap.get_connection() as conn:
             search_flt = filter_format("(%s=%s,%s)", (memberof_attr, group_dn, self._base_dn))
@@ -1221,7 +1241,7 @@ class LDAPUsers(FederatedUsers):
                         search_flt,
                         str(lde),
                     )
-                    break
+                    raise
 
                 while True:
                     found_results = 0
@@ -1259,7 +1279,7 @@ class LDAPUsers(FederatedUsers):
                             search_flt,
                             str(lde),
                         )
-                        break
+                        raise
 
                     # If no additional results, nothing more to do.
                     if not found_results:
