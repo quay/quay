@@ -84,6 +84,16 @@ class HealthCheck(object):
                 notes.append("%s skipped in compute health" % service_name)
                 continue
 
+            # restarting quay can't fix LDAP, and robot accounts and db tokens keep working.
+            if (
+                not status
+                and service_name == "auth"
+                and self.app.config.get("AUTHENTICATION_TYPE") == "LDAP"
+            ):
+                logger.warning("[DEGRADED HEALTH CHECK] LDAP: %s", message)
+                notes.append("LDAP failure ignored in compute health")
+                continue
+
             is_healthy = is_healthy and status
 
         data = {

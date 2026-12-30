@@ -12,7 +12,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Callable, Optional
 
+import gevent
 import ldap
+from gevent import monkey
+from gevent.threadpool import ThreadPool
 from ldap.controls import SimplePagedResultsControl
 from ldap.filter import escape_filter_chars, filter_format
 
@@ -39,13 +42,82 @@ _DEFAULT_KEEPALIVE_PROBES = 3
 _DEFAULT_CACHE_TTL = 60  # seconds
 _DEFAULT_CACHE_MAX_SIZE = 1000  # max entries
 
+# Defines the LDAP health check timeout in seconds, needs to be less than 10 seconds
+# which is the operator probe limit.
+_PING_TIMEOUT = 5.0
+
 # Error messages that indicate transient/configuration failures - do not cache these
 _TRANSIENT_ERROR_MESSAGES = frozenset(
     [
-        "LDAP Admin dn or password is invalid",
         "Failed to follow referral when looking up username",
     ]
 )
+
+# libldap does its own network i/o, which gevent cannot interrupt. These calls run in native
+# threads so that a slow LDAP server doesn't stall every other request in the worker.
+_BLOCKING_LDAP_METHODS = frozenset(
+    ["simple_bind_s", "unbind_s", "search_s", "search_ext", "search", "result", "result3"]
+)
+_LDAP_THREADS = 10
+_ldap_threadpool = None
+
+LDAP_BAD_ADMIN_CREDENTIALS = "LDAP Admin dn or password is invalid"
+LDAP_UNREACHABLE = "LDAP server is unavailable"
+LDAP_OUTAGE_ERRORS = frozenset([LDAP_BAD_ADMIN_CREDENTIALS, LDAP_UNREACHABLE])
+
+
+class LDAPUnavailableError(Exception):
+    """
+    Raised when LDAP cannot be queried for whatever reason, so the answer to the query is
+    unknown.
+    """
+
+
+_UNAVAILABLE_ERRORS = (
+    ldap.SERVER_DOWN,
+    ldap.TIMEOUT,
+    ldap.CONNECT_ERROR,
+    ldap.UNAVAILABLE,
+    ldap.BUSY,
+)
+
+
+def _capture(func, args, kwargs):
+    try:
+        return True, func(*args, **kwargs)
+    except Exception as e:
+        return False, e
+
+
+def _run_ldap_call(func, *args, **kwargs):
+    global _ldap_threadpool
+    if not monkey.is_module_patched("socket"):
+        return func(*args, **kwargs)
+
+    # created on first use, so that each forked gunicorn worker gets its own.
+    if _ldap_threadpool is None:
+        _ldap_threadpool = ThreadPool(_LDAP_THREADS)
+
+    succeeded, value = _ldap_threadpool.apply(_capture, (func, args, kwargs))
+    if not succeeded:
+        raise value
+    return value
+
+
+class _OffloadedConnection:
+    """
+    An LDAP connection whose network calls do not block the gevent loop.
+    """
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def __getattr__(self, name):
+        attr = getattr(self._conn, name)
+        if name not in _BLOCKING_LDAP_METHODS:
+            return attr
+
+        return lambda *args, **kwargs: _run_ldap_call(attr, *args, **kwargs)
 
 
 class _LDAPTraceRedactor:
@@ -407,8 +479,10 @@ class LDAPConnectionPool:
             except Exception:
                 self._discard(entry)
             return False
-        except Exception:
+        except Exception as e:
             self._discard(entry)
+            if isinstance(e, _UNAVAILABLE_ERRORS):
+                self.flush()
             raise
 
         try:
@@ -426,6 +500,19 @@ class LDAPConnectionPool:
     def get_connection(self) -> "_PooledConnectionContext":
         return _PooledConnectionContext(self)
 
+    def flush(self):
+        """
+        Discards all active connections. When one connection starts failing, the others are likely
+        dead too.
+        """
+        self._ensure_pool()
+        for _ in range(self._queue.qsize()):
+            try:
+                entity = self._queue.get(block=False)
+            except queue.Empty:
+                return
+            self._discard(entity)
+
 
 class _PooledConnectionContext:
     def __init__(self, pool: LDAPConnectionPool) -> None:
@@ -437,6 +524,9 @@ class _PooledConnectionContext:
         return self._entry.conn
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type is not None and issubclass(exc_type, _UNAVAILABLE_ERRORS):
+            self._pool.flush()
+
         if self._entry is not None:
             self._pool._return(self._entry, error_occurred=exc_type is not None)
             self._entry = None
@@ -489,6 +579,8 @@ class LDAPConnection(object):
         # Must come _after_ all other TLS options
         self._conn.set_option(ldap.OPT_X_TLS_NEWCTX, ldap.OPT_OFF)
 
+        self._conn = _OffloadedConnection(self._conn)
+
         self._conn.simple_bind_s(self._user_dn, self._user_pw)
         return self._conn
 
@@ -539,6 +631,9 @@ class LDAPUsers(FederatedUsers):
             referrals=ldap_referrals,
         )
 
+        # builder for a non-pooled health checker
+        self._health_check_builder = builder
+
         if connection_pooling:
             self._ldap = LDAPConnectionPool(
                 builder, pool_size, pool_max_wait, pool_connection_lifetime
@@ -574,6 +669,8 @@ class LDAPUsers(FederatedUsers):
         # Create the set of full DN paths.
         self._user_dns = [get_full_rdn(relative_dn) for relative_dn in relative_user_dns]
         self._base_dn = ",".join(base_dn)
+
+        self._pending_ping = None
 
     def _cache_key(self, prefix: str, username_or_email: str) -> str:
         """Generate a safe cache key by hashing the username/email."""
@@ -732,6 +829,10 @@ class LDAPUsers(FederatedUsers):
                 logger.debug("LDAP referral search exception")
                 return (None, "Username not found")
 
+        except _UNAVAILABLE_ERRORS as ldaperr:
+            logger.debug("Failed to contact LDAP server")
+            raise
+
         except ldap.LDAPError:
             logger.debug("LDAP search exception")
             return (None, "Username not found")
@@ -785,8 +886,10 @@ class LDAPUsers(FederatedUsers):
                 # Filter out pairs without DNs. Some LDAP impls will return such pairs.
                 with_dns = [result for result in results if result.dn]
                 return (with_dns, None)
-        except ldap.INVALID_CREDENTIALS:
-            return (None, "LDAP Admin dn or password is invalid")
+        except ldap.INVALID_CREDENTIALS as e:
+            raise LDAPUnavailableError(LDAP_BAD_ADMIN_CREDENTIALS) from e
+        except _UNAVAILABLE_ERRORS as e:
+            raise LDAPUnavailableError(LDAP_UNREACHABLE) from e
 
     def _ldap_single_user_search(
         self,
@@ -842,17 +945,38 @@ class LDAPUsers(FederatedUsers):
 
         return (UserInformation(username=username, email=email, id=username), None)
 
-    def ping(self):
+    def _check_new_connection(self):
+        """
+        Spawns a new non-pooled connection towards LDAP to check if it's available.
+
+        We want a new connection here on every health check, just like in database's case.
+        Pooled connections are already established and binds might work on them still, which
+        would skew the results of the health check.
+        """
         try:
-            with self._ldap.get_connection():
+            with self._health_check_builder.get_connection():
                 pass
         except ldap.INVALID_CREDENTIALS:
-            return (False, "LDAP Admin dn or password is invalid")
+            return (False, LDAP_BAD_ADMIN_CREDENTIALS)
         except ldap.LDAPError as lde:
-            logger.exception("Exception when trying to health check LDAP")
-            return (False, str(lde))
+            logger.debug("LDAP health check error: %s", lde)
+            return (False, LDAP_UNREACHABLE)
 
+        logger.debug("LDAP healthy")
         return (True, None)
+
+    def ping(self):
+        """
+        Returns whether a new connection to LDAP can be opened and bound as the admin,
+        waiting no longer than _PING_TIMEOUT for the answer.
+        """
+        if self._pending_ping is None or self._pending_ping.ready():
+            self._pending_ping = gevent.spawn(self._check_new_connection)
+
+        try:
+            return self._pending_ping.get(timeout=_PING_TIMEOUT)
+        except gevent.Timeout:
+            return (False, LDAP_UNREACHABLE)
 
     def at_least_one_user_exists(self, filter_superusers=False, filter_restricted_users=False):
         logger.debug("Checking if any users exist in LDAP")
@@ -896,14 +1020,19 @@ class LDAPUsers(FederatedUsers):
 
             return (False, None)
         except ldap.INVALID_CREDENTIALS:
-            return (None, "LDAP Admin dn or password is invalid")
+            return (None, LDAP_BAD_ADMIN_CREDENTIALS)
 
     def get_user(self, username_or_email):
         """
         Looks up a username or email in LDAP.
         """
         logger.debug("Looking up LDAP username or email %s", username_or_email)
-        found_user, err_msg = self._ldap_single_user_search(username_or_email)
+
+        try:
+            found_user, err_msg = self._ldap_single_user_search(username_or_email)
+        except LDAPUnavailableError as e:
+            return (None, str(e))
+
         if err_msg is not None:
             return (None, err_msg)
 
@@ -919,7 +1048,12 @@ class LDAPUsers(FederatedUsers):
             return (None, self.federated_service, "Empty query")
 
         logger.debug("Got query %s with limit %s", query, limit)
-        results, err_msg = self._ldap_user_search(query, limit=limit, suffix="*")
+
+        try:
+            results, err_msg = self._ldap_user_search(query, limit=limit, suffix="*")
+        except LDAPUnavailableError as e:
+            return (None, self.federated_service, str(e))
+
         if err_msg is not None:
             return (None, self.federated_service, err_msg)
 
@@ -955,7 +1089,11 @@ class LDAPUsers(FederatedUsers):
         if not password:
             return (None, "Anonymous binding not allowed.")
 
-        found_user, err_msg = self._ldap_single_user_search(username_or_email)
+        try:
+            found_user, err_msg = self._ldap_single_user_search(username_or_email)
+        except LDAPUnavailableError as e:
+            return (None, str(e))
+
         if found_user is None:
             return (None, err_msg)
 
@@ -964,7 +1102,15 @@ class LDAPUsers(FederatedUsers):
         logger.debug("DN %s found: %s", found_dn, _redact_password_attributes(found_response))
 
         # First validate the password by binding as the user
-        if not self._verify_password(found_dn, password):
+        try:
+            password_ok = self._verify_password(found_dn, password)
+        except ldap.INVALID_CREDENTIALS:
+            # wrong password for the admin bind user returns None with the error message
+            return (None, LDAP_BAD_ADMIN_CREDENTIALS)
+        except _UNAVAILABLE_ERRORS:
+            return (None, LDAP_UNREACHABLE)
+
+        if not password_ok:
             logger.debug("Invalid LDAP credentials")
             return (None, "Invalid username or password.")
 
@@ -989,6 +1135,8 @@ class LDAPUsers(FederatedUsers):
             if not next(it, False):
                 return (False, "Group does not exist or is empty")
             return (True, None)
+        except LDAPUnavailableError as e:
+            return (False, str(e))
         finally:
             it.close()
 
@@ -997,12 +1145,17 @@ class LDAPUsers(FederatedUsers):
             with self._ldap.get_connection():
                 pass
         except ldap.INVALID_CREDENTIALS:
-            return (None, "LDAP Admin dn or password is invalid")
+            return (None, LDAP_BAD_ADMIN_CREDENTIALS)
+        except ldap.LDAPError:
+            return (None, LDAP_UNREACHABLE)
 
         group_dn = group_lookup_args["group_dn"]
         memberof_attr = self._memberof_attr
         page_size = page_size or _DEFAULT_PAGE_SIZE
-        return (self._iterate_members(group_dn, memberof_attr, page_size, disable_pagination), None)
+        return (
+            self._iterate_members_or_fail(group_dn, memberof_attr, page_size, disable_pagination),
+            None,
+        )
 
     def is_superuser(self, username_or_email: str) -> bool:
         return self._cached_permission_check(
@@ -1051,7 +1204,20 @@ class LDAPUsers(FederatedUsers):
         has_restricted_users, _ = self.at_least_one_user_exists(filter_restricted_users=True)
         return has_restricted_users
 
+    def _iterate_members_or_fail(self, *args):
+        """
+        Iterates through all members of a specific group. If any errors are raised, ensure that
+        the partially returned result is not used (all or nothing).
+        """
+        try:
+            yield from self._iterate_members(*args)
+        except ldap.LDAPError as e:
+            raise LDAPUnavailableError(LDAP_UNREACHABLE) from e
+
     def _iterate_members(self, group_dn, memberof_attr, page_size, disable_pagination):
+        """
+        Iterates through members of a provided group dn, raising an error if it occurs.
+        """
         has_pagination = not (self._force_no_pagination or disable_pagination)
         with self._ldap.get_connection() as conn:
             search_flt = filter_format("(%s=%s,%s)", (memberof_attr, group_dn, self._base_dn))
@@ -1093,7 +1259,7 @@ class LDAPUsers(FederatedUsers):
                         search_flt,
                         str(lde),
                     )
-                    break
+                    raise
 
                 while True:
                     found_results = 0
@@ -1131,7 +1297,7 @@ class LDAPUsers(FederatedUsers):
                             search_flt,
                             str(lde),
                         )
-                        break
+                        raise
 
                     # If no additional results, nothing more to do.
                     if not found_results:

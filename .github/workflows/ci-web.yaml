@@ -429,6 +429,15 @@ jobs:
           PLAYWRIGHT_SKIP_WEBSERVER: "1"
         run: cd web && npx playwright test --grep "@auth:LDAP|@ldap-smoke" --reporter=blob
 
+      - name: Run LDAP outage tests
+        if: always()
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_DIR: blob-results/ldap-outage
+          PLAYWRIGHT_SKIP_WEBSERVER: "1"
+          PLAYWRIGHT_LDAP_OUTAGE_E2E: "1"
+        run:
+          cd web && npx playwright test --grep @ldap-outage --workers=1 --reporter=blob
+
       - name: Merge test reports
         if: always()
         env:

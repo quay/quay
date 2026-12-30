@@ -9,7 +9,7 @@ from data import model
 from data.users.apptoken import AppTokenInternalAuth
 from data.users.database import DatabaseUsers
 from data.users.externaljwt import ExternalJWTAuthN
-from data.users.externalldap import LDAPUsers
+from data.users.externalldap import LDAPUnavailableError, LDAPUsers
 from data.users.externaloidc import OIDCUsers
 from data.users.federated import FederatedUsers
 from data.users.keystone import get_keystone_users
@@ -530,7 +530,13 @@ class FederatedUserManager(ConfigUserManager):
         if not identifier:
             identifier = username
 
-        return self.federated_users.is_superuser(identifier) or super().is_superuser(username)
+        try:
+            if self.federated_users.is_superuser(identifier):
+                return True
+        except LDAPUnavailableError as e:
+            logger.warning("%s: checking superuser against config only", e)
+
+        return super().is_superuser(username)
 
     def has_superusers(self) -> bool:
         """
@@ -545,22 +551,19 @@ class FederatedUserManager(ConfigUserManager):
         if include_robots:
             username = username.split("+", 1)[0]
 
-        if super().restricted_whitelist_is_set() and not super().is_restricted_user(username):
-            return False
+        # with a whitelist, config alone decides the answer.
+        if super().restricted_whitelist_is_set():
+            return super().is_restricted_user(username)
 
         identifier = self.__get_federated_login_identifier(username)
         if not identifier:
             identifier = username
 
-        # When config whitelist is set, either source can restrict the user.
-        # When no config whitelist, LDAP result is authoritative - don't fall
-        # back to ConfigUserManager which defaults all users to restricted.
-        if super().restricted_whitelist_is_set():
-            return self.federated_users.is_restricted_user(
-                identifier
-            ) or super().is_restricted_user(username)
-
-        return self.federated_users.is_restricted_user(identifier)
+        try:
+            return self.federated_users.is_restricted_user(identifier)
+        except LDAPUnavailableError as e:
+            logger.warning("%s: treating user as restricted", e)
+            return True
 
     def has_restricted_users(self) -> bool:
         return self.federated_users.has_restricted_users() or super().has_restricted_users()
@@ -570,6 +573,10 @@ class FederatedUserManager(ConfigUserManager):
         if not identifier:
             identifier = username
 
-        return self.federated_users.is_global_readonly_superuser(
-            identifier
-        ) or super().is_global_readonly_superuser(username)
+        try:
+            if self.federated_users.is_global_readonly_superuser(identifier):
+                return True
+        except LDAPUnavailableError as e:
+            logger.warning("%s: checking global read only superuser against config only", e)
+
+        return super().is_global_readonly_superuser(username)

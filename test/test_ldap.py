@@ -1,9 +1,11 @@
 import pprint
+import threading
 import unittest
 from contextlib import contextmanager
 from io import StringIO
 from unittest.mock import MagicMock
 
+import gevent
 import ldap
 from ldap.filter import filter_format
 from mock import patch
@@ -11,8 +13,12 @@ from mockldap import MockLdap
 
 from app import app
 from data import model
-from data.users import LDAPUsers
-from data.users.externalldap import _LDAPTraceRedactor
+from data.users import FederatedUserManager, LDAPUsers
+from data.users.externalldap import (
+    LDAPUnavailableError,
+    _LDAPTraceRedactor,
+    _run_ldap_call,
+)
 from initdb import finished_database_for_testing, setup_database_for_testing
 
 
@@ -365,6 +371,20 @@ def mock_ldap(
         mockldap.stop()
 
 
+def _down_manager(**config):
+    """
+    A FederatedUserManager whose LDAP permission checks all fail.
+    """
+    down = LDAPUnavailableError("LDAP server is unavailable")
+    auth = MagicMock(federated_service="ldap")
+    auth.is_superuser.side_effect = down
+    auth.is_global_readonly_superuser.side_effect = down
+    auth.is_restricted_user.side_effect = down
+
+    with patch.dict(app.config, config):
+        return FederatedUserManager(app, auth), auth
+
+
 class TestLDAP(unittest.TestCase):
     def setUp(self):
         setup_database_for_testing(self)
@@ -589,21 +609,25 @@ class TestLDAP(unittest.TestCase):
         memberof_attr = "memberOf"
         secondary_user_rdns = ["ou=otheremployees"]
 
-        with self.assertRaisesRegex(Exception, "Can't contact LDAP server"):
-            ldap = LDAPUsers(
-                "ldap://localhost",
-                base_dn,
-                admin_dn,
-                admin_passwd,
-                user_rdn,
-                uid_attr,
-                email_attr,
-                memberof_attr,
-                secondary_user_rdns=secondary_user_rdns,
-                requires_email=False,
-                timeout=5,
-            )
-            ldap.query_users("cool")
+        ldap = LDAPUsers(
+            "ldap://localhost",
+            base_dn,
+            admin_dn,
+            admin_passwd,
+            user_rdn,
+            uid_attr,
+            email_attr,
+            memberof_attr,
+            secondary_user_rdns=secondary_user_rdns,
+            requires_email=False,
+            timeout=5,
+        )
+        results, federated_id, err_msg = ldap.query_users("cool")
+
+        # assert there are no results and that the error message is correct
+        self.assertIsNone(results)
+        self.assertEqual("ldap", federated_id)
+        self.assertEqual("LDAP server is unavailable", err_msg)
 
     def test_iterate_group_members(self):
         with mock_ldap() as ldap:
@@ -1083,6 +1107,63 @@ class TestLDAP(unittest.TestCase):
             self.assertIsNone(err_msg)
             self.assertFalse(response)
 
+    def test_permission_check_raises_when_ldap_is_unavailable(self):
+        """
+        Verifies that a correct LDAP exception is raised when the LDAP server
+        is not available.
+        """
+        for error in (ldap.SERVER_DOWN, ldap.INVALID_CREDENTIALS):
+            with mock_ldap() as users:
+                with patch.object(users._ldap, "get_connection", side_effect=error()):
+                    with self.assertRaises(LDAPUnavailableError):
+                        users.is_superuser("someuser")
+
+    def test_login_fails_cleanly_when_password_bind_fails(self):
+        """
+        No exceptions should be raised when a login is tried with LDAP being down.
+        """
+        with mock_ldap() as users:
+            with patch.object(users._ldap, "verify_bind", side_effect=ldap.SERVER_DOWN()):
+                resp, errmsg = users.verify_and_link_user("someuser", "somepass")
+
+            self.assertIsNone(resp)
+            self.assertEqual("LDAP server is unavailable", errmsg)
+
+    def test_superusers_come_from_config_when_ldap_is_unavailable(self):
+        """
+        Superuser's permissions should be delegated from the Quay's config.yaml
+        file if LDAP is unavailable.
+        """
+        manager, _ = _down_manager(
+            SUPER_USERS=["someadmin"],
+            GLOBAL_READONLY_SUPER_USERS=["someauditor"],
+        )
+
+        self.assertTrue(manager.is_superuser("someadmin"))
+        self.assertFalse(manager.is_superuser("someuser"))
+        self.assertFalse(manager.is_superuser("someauditor"))
+        self.assertTrue(manager.is_global_readonly_superuser("someauditor"))
+        self.assertFalse(manager.is_global_readonly_superuser("someuser"))
+
+    def test_everyone_is_restricted_if_ldap_is_not_available_and_no_whitelist(self):
+        """
+        Treat all users as restricted if LDAP is not available and there is no
+        whitelist defined.
+        """
+        manager, _ = _down_manager(RESTRICTED_USERS_WHITELIST=None)
+        self.assertTrue(manager.is_restricted_user("someuser"))
+
+    def test_whitelist_lifts_restrictions_without_ldap(self):
+        """
+        If a user is placed on the restrict whitelist and LDAP is down, they should have full
+        control (based on their permissions) to all resources inside Quay.
+        """
+        manager, auth = _down_manager(RESTRICTED_USERS_WHITELIST=["someadmin"])
+
+        self.assertFalse(manager.is_restricted_user("someadmin"))
+        self.assertTrue(manager.is_restricted_user("someuser"))
+        auth.is_restricted_user.assert_not_called()
+
 
 class TestLDAPCache(unittest.TestCase):
     def setUp(self):
@@ -1550,6 +1631,63 @@ class TestLDAPConnectionPoolEdgeCases(unittest.TestCase):
             pass
 
         self.assertTrue(pool._queue.empty())
+
+    def test_ldap_calls_leave_the_gevent_thread(self):
+        with patch("data.users.externalldap.monkey.is_module_patched", return_value=True):
+            self.assertNotEqual(threading.get_ident(), _run_ldap_call(threading.get_ident))
+
+            with self.assertRaises(ValueError):
+                _run_ldap_call(int, "not a number")
+
+
+class TestLDAPHealthCheckers(unittest.TestCase):
+    def test_ping_reports_unavailable_ldap(self):
+        """
+        Ping must report failing LDAP in its message so that health checks can report it
+        further.
+        """
+        cases = [
+            (ldap.SERVER_DOWN(), "LDAP server is unavailable"),
+            (ldap.INVALID_CREDENTIALS(), "LDAP Admin dn or password is invalid"),
+        ]
+
+        for error, expected in cases:
+            with mock_ldap() as users:
+                with patch.object(users._health_check_builder, "get_connection", side_effect=error):
+                    self.assertEqual((False, expected), users.ping())
+
+    def test_ping_gives_up_on_a_slow_server_without_piling_up_checks(self):
+        started = []
+
+        def slow_check():
+            started.append(True)
+            gevent.sleep(1)
+
+        with mock_ldap() as users:
+            with patch("data.users.externalldap._PING_TIMEOUT", 0.05):
+                with patch.object(users, "_check_new_connection", side_effect=slow_check):
+                    expected = (False, "LDAP server is unavailable")
+                    self.assertEqual(expected, users.ping())
+                    self.assertEqual(expected, users.ping())
+
+        self.assertEqual(1, len(started))
+
+    def test_pool_is_flushed_when_a_connection_fails(self):
+        """
+        If one connection starts failing, then all are likely dead. Verifies that the pool
+        in this case is flushed and no connections are left lingering.
+        """
+        with mock_ldap(enable_pooling=True) as users:
+            pool = users._ldap
+            with pool.get_connection(), pool.get_connection():
+                pass
+            self.assertEqual(2, pool._total_created)
+
+            with self.assertRaises(ldap.SERVER_DOWN):
+                with pool.get_connection():
+                    raise ldap.SERVER_DOWN()
+
+            self.assertEqual(0, pool._total_created)
 
 
 class TestLDAPPasswordRedaction(unittest.TestCase):

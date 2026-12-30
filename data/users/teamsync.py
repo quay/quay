@@ -2,6 +2,7 @@ import json
 import logging
 
 from data import model
+from data.users.externalldap import LDAPUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -73,17 +74,23 @@ def sync_team(authentication, stale_team_sync):
     )
 
     # Load all the members of the team from the authenication system.
-    (member_iterator, err) = authentication.iterate_group_members(sync_config)
+    member_iterator, err = authentication.iterate_group_members(sync_config)
     if err is not None:
         logger.error(
             "Got error when trying to iterate group members with config %s: %s", sync_config, err
         )
         return False
 
+    try:
+        members = list(member_iterator)
+    except LDAPUnavailableError as e:
+        logger.warning("%s: leaving team %s unchanged", e, stale_team_sync.team_id)
+        return False
+
     # Collect all the members currently found in the group, adding them to the team as we go
     # along.
     group_membership = set()
-    for member_info, err in member_iterator:
+    for member_info, err in members:
         if err is not None:
             logger.error("Got error when trying to construct a member: %s", err)
             continue
@@ -108,7 +115,7 @@ def sync_team(authentication, stale_team_sync):
             continue
 
         # Retrieve the Quay user associated with the member info.
-        (quay_user, err) = authentication.get_and_link_federated_user_info(
+        quay_user, err = authentication.get_and_link_federated_user_info(
             member_info, internal_create=True
         )
         if err is not None:
