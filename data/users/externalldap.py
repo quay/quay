@@ -479,8 +479,10 @@ class LDAPConnectionPool:
             except Exception:
                 self._discard(entry)
             return False
-        except Exception:
+        except Exception as e:
             self._discard(entry)
+            if isinstance(e, _UNAVAILABLE_ERRORS):
+                self.flush()
             raise
 
         try:
@@ -498,6 +500,19 @@ class LDAPConnectionPool:
     def get_connection(self) -> "_PooledConnectionContext":
         return _PooledConnectionContext(self)
 
+    def flush(self):
+        """
+        Discards all active connections. When one connection starts failing, the others are likely
+        dead too.
+        """
+        self._ensure_pool()
+        for _ in range(self._queue.qsize()):
+            try:
+                entity = self._queue.get(block=False)
+            except queue.Empty:
+                return
+            self._discard(entity)
+
 
 class _PooledConnectionContext:
     def __init__(self, pool: LDAPConnectionPool) -> None:
@@ -509,6 +524,9 @@ class _PooledConnectionContext:
         return self._entry.conn
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type is not None and issubclass(exc_type, _UNAVAILABLE_ERRORS):
+            self._pool.flush()
+
         if self._entry is not None:
             self._pool._return(self._entry, error_occurred=exc_type is not None)
             self._entry = None

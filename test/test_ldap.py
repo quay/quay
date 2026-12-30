@@ -1672,6 +1672,23 @@ class TestLDAPHealthCheckers(unittest.TestCase):
 
         self.assertEqual(1, len(started))
 
+    def test_pool_is_flushed_when_a_connection_fails(self):
+        """
+        If one connection starts failing, then all are likely dead. Verifies that the pool
+        in this case is flushed and no connections are left lingering.
+        """
+        with mock_ldap(enable_pooling=True) as users:
+            pool = users._ldap
+            with pool.get_connection(), pool.get_connection():
+                pass
+            self.assertEqual(2, pool._total_created)
+
+            with self.assertRaises(ldap.SERVER_DOWN):
+                with pool.get_connection():
+                    raise ldap.SERVER_DOWN()
+
+            self.assertEqual(0, pool._total_created)
+
 
 class TestLDAPPasswordRedaction(unittest.TestCase):
     """
