@@ -1,3 +1,5 @@
+import logging
+
 from flask import Response, request
 
 import features
@@ -8,18 +10,16 @@ from data.registry_model import registry_model
 from digest import digest_tools
 from endpoints.decorators import (
     anon_protect,
-    check_readonly,
     disallow_for_account_recovery_mode,
     inject_registry_model,
     parse_repository_name,
     route_show_if,
 )
 from endpoints.v2 import require_repo_read, v2_bp
-from endpoints.v2.errors import ManifestInvalid, ManifestUnknown, NameUnknown
+from endpoints.v2.errors import NameUnknown
 from image.oci.index import OCIIndexBuilder
-from image.shared.schemas import parse_manifest_from_bytes
-from util.bytes import Bytes
-from util.http import abort
+
+logger = logging.getLogger(__name__)
 
 BASE_REFERRERS_ROUTE = '/<repopath:repository>/referrers/<regex("{0}"):manifest_ref>'
 MANIFEST_REFERRERS_ROUTE = BASE_REFERRERS_ROUTE.format(digest_tools.DIGEST_PATTERN)
@@ -46,7 +46,15 @@ def list_manifest_referrers(namespace_name, repo_name, manifest_ref, registry_mo
             repository_ref, manifest_ref, raise_on_error=True, allow_hidden=True
         )
     except ManifestDoesNotExist as e:
-        raise ManifestInvalid(str(e))
+        logger.warning("Referrer %s does not exist, returning empty index: %s", manifest_ref, e)
+        # build an empty index
+        index = _build_referrers_index_for_manifests([])
+        headers = {"Content-Type": index.media_type}
+        return Response(
+            index.bytes.as_unicode(),
+            status=200,
+            headers=headers,
+        )
 
     artifact_type = request.args.get("artifactType", None)
 

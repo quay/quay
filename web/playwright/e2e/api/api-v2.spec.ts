@@ -299,7 +299,7 @@ test.describe('V2 Registry API', {tag: ['@api', '@v2', '@container']}, () => {
     expect(body.repositories).toContain(`${orgName}/${repoName}`);
   });
 
-  test('referrers with invalid digest returns 400 MANIFEST_INVALID', async ({
+  test('referring a non-existing subject should return an empty index', async ({
     request,
   }) => {
     const scope = `repository:${orgName}/${repoName}:pull,push`;
@@ -311,18 +311,18 @@ test.describe('V2 Registry API', {tag: ['@api', '@v2', '@container']}, () => {
       scope,
     );
 
-    const badDigest =
+    const nonExistingSubject =
       'sha256:5403064f94b617f7975a19ba4d1a1299fd584397f6ee4393d0e16744ed11aab3';
     const r = await request.get(
-      `${API_URL}/v2/${orgName}/${repoName}/referrers/${badDigest}`,
+      `${API_URL}/v2/${orgName}/${repoName}/referrers/${nonExistingSubject}`,
       {
         headers: {authorization: `Bearer ${v2Token}`},
       },
     );
-    expect(r.status()).toBe(400);
+    expect(r.status()).toBe(200);
 
     const body = await r.json();
-    expect(body.errors[0].code).toBe('MANIFEST_INVALID');
+    expect(body.manifests).toHaveLength(0);
   });
 
   test('delete manifest by digest', async ({request}) => {
