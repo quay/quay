@@ -1,3 +1,5 @@
+from test.fixtures import *  # isort: skip
+
 import hashlib
 import os
 import tarfile
@@ -20,7 +22,6 @@ from digest.digest_tools import content_path, sha256_digest
 from storage.distributedstorage import DistributedStorage
 from storage.fakestorage import FakeStorage
 from storage.local import LocalStorage
-from test.fixtures import *
 
 
 @pytest.fixture()

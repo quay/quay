@@ -999,7 +999,7 @@ class OCIModel(RegistryDataInterface):
             return None
 
         return self._get_manifest_local_blobs(
-            manifest, manifest_row.repository_id, include_placements, storage
+            manifest, manifest_row.repository_id, storage, include_placements
         )
 
     def find_repository_with_garbage(self, limit_to_gc_policy_s):
