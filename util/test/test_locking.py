@@ -9,6 +9,7 @@ import time
 
 import fakeredis
 import pytest
+import redis
 import redis_lock
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -100,8 +101,8 @@ def test_acquire_succeeds_when_lock_is_free(fake_lock_server):
     lock.release()
 
 
-# Production shape: gevent-patched workers sharing GlobalLock's single_connection_client. Run in a
-# subprocess so monkey-patching cannot leak into the rest of the test session.
+# Production shape: gevent-patched workers sharing a one-connection lock pool (hosted Quay).
+# Run in a subprocess so monkey-patching cannot leak into the rest of the test session.
 _GEVENT_SCENARIOS = textwrap.dedent("""
     from gevent import monkey
 
@@ -113,6 +114,7 @@ _GEVENT_SCENARIOS = textwrap.dedent("""
 
     import fakeredis
     import gevent
+    import redis
     import redis_lock
 
     from util.locking import GlobalLock
@@ -120,11 +122,14 @@ _GEVENT_SCENARIOS = textwrap.dedent("""
     DEADLINE = 1
 
     server = fakeredis.FakeServer()
-    conn = fakeredis.FakeStrictRedis(server=server, single_connection_client=True)
+    pool = redis.BlockingConnectionPool(
+        connection_class=fakeredis.FakeConnection, server=server, max_connections=1
+    )
+    conn = redis.Redis(connection_pool=pool)
     GlobalLock.lock_factory = functools.partial(redis_lock.Lock, conn)
 
     # fakeredis runs no Lua without lupa, so issue redis_lock's release/extend script commands
-    # one by one. They still go through the shared client connection, which is what is under test.
+    # one by one. They still go through the shared lock pool, which is what is under test.
     def unlock(client, keys, args):
         if client.get(keys[0]) != args[0].encode():
             return 1
@@ -383,3 +388,56 @@ def test_acquire_span_records_redis_error(monkeypatch, acquire_spans):
     assert span.attributes["lock.outcome"] == "error"
     assert "lock.holder" not in span.attributes
     assert span.status.status_code == StatusCode.ERROR
+
+
+def _lock_pool(monkeypatch, config):
+    monkeypatch.setattr(GlobalLock, "lock_factory", None)
+    GlobalLock.configure(config)
+    return GlobalLock.lock_factory.args[0].connection_pool
+
+
+@pytest.mark.parametrize(
+    ("hostname", "max_connections"),
+    [
+        ("quay.io", 1),
+        ("stage.quay.io", 1),
+        ("registry.example.com", 10),
+        ("myquay.io", 10),
+        (None, 10),
+    ],
+)
+def test_lock_pool_size_depends_on_hostname(monkeypatch, hostname, max_connections):
+    config = {"USER_EVENTS_REDIS": {"host": "localhost"}, "SERVER_HOSTNAME": hostname}
+
+    assert _lock_pool(monkeypatch, config).max_connections == max_connections
+
+
+def test_lock_pool_opens_no_connection_before_first_use(monkeypatch):
+    """
+    Verifies that no connections towards Redis are opened before workers are started.
+
+    configure() runs in the gunicorn master (preload; a socket opened there would be inherited
+    by and shared between all forked workers.
+    """
+    pool = _lock_pool(monkeypatch, {"USER_EVENTS_REDIS": {"host": "localhost"}})
+
+    assert pool._connections == []
+
+
+def test_lock_pool_keeps_redis_connection_options(monkeypatch):
+    """
+    Verifies that connection options are inherited from the config.
+    """
+    redis_config = {
+        "host": "redis.example.com",
+        "port": 6390,
+        "password": "pw",
+        "ssl": True,
+    }
+    pool = _lock_pool(monkeypatch, {"USER_EVENTS_REDIS": redis_config})
+
+    assert pool.connection_class is redis.SSLConnection
+    assert pool.connection_kwargs["host"] == "redis.example.com"
+    assert pool.connection_kwargs["port"] == 6390
+    assert pool.connection_kwargs["password"] == "pw"
+    assert pool.connection_kwargs["socket_timeout"] == 5
