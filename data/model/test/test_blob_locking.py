@@ -14,9 +14,11 @@ import functools
 
 import fakeredis
 import pytest
+import redis
 import redis_lock
 
 import data.model.storage as storage_module
+from data.database import ImageStorage
 from data.model.storage import (
     _BLOB_LOCK_TIMED_OUT,
     _BLOB_LOCK_UNAVAILABLE,
@@ -25,6 +27,7 @@ from data.model.storage import (
     _is_gcworker_holder,
     with_blob_lock_or_fallback,
 )
+from test.fixtures import *
 from util.locking import GlobalLock, LockAcquireTimeout
 
 # ---------------------------------------------------------------------------
@@ -231,3 +234,81 @@ def test_blob_lock_fallback_sets_timed_out_when_gc_worker_holds_lock(
     assert fallback_seen == [
         _BLOB_LOCK_TIMED_OUT
     ], f"expected _BLOB_LOCK_TIMED_OUT for GC role {gc_role!r}, got {fallback_seen}"
+
+
+def _one_connection_pool(monkeypatch, server):
+    pool = redis.BlockingConnectionPool(
+        connection_class=fakeredis.FakeConnection,
+        server=server,
+        max_connections=1,
+        timeout=0.1,
+    )
+    conn = redis.Redis(connection_pool=pool)
+    monkeypatch.setattr(GlobalLock, "lock_factory", functools.partial(redis_lock.Lock, conn))
+    return pool
+
+
+def _create_directly(digest):
+    return storage_module.get_or_create_blob_with_lock(digest, image_size=1)
+
+
+def _create_with_fallback(digest):
+    return with_blob_lock_or_fallback(
+        digest,
+        storage_module.get_or_create_blob_with_lock,
+        digest,
+        image_size=1,
+    )
+
+
+@pytest.mark.parametrize(
+    "create",
+    [
+        _create_directly,
+        _create_with_fallback,
+    ],
+)
+def test_pool_timeout_does_not_create_blob(initialized_db, fake_lock_server, monkeypatch, create):
+    """
+    If a pool timeout occurs, blob must not be created.
+    """
+    digest = "sha256:" + "a" * 64
+    _hold_lock(fake_lock_server, digest, "gcworker:gc-host:1:abcdef01")
+    pool = _one_connection_pool(monkeypatch, fake_lock_server)
+    # leave no connection for the lock
+    pool.get_connection()
+
+    with pytest.raises(LockAcquireTimeout):
+        create(digest)
+
+    assert not ImageStorage.select().where(ImageStorage.content_checksum == digest).exists()
+
+
+@pytest.mark.parametrize(
+    "create",
+    [
+        _create_directly,
+        _create_with_fallback,
+    ],
+)
+def test_pool_timeout_reading_holder_does_not_create_blob(
+    initialized_db, fake_lock_server, fast_timeout, monkeypatch, create
+):
+    digest = "sha256:" + "b" * 64
+    _hold_lock(fake_lock_server, digest, "gcworker-gc-host:1:abcdef01")
+    pool = _one_connection_pool(monkeypatch, fake_lock_server)
+
+    def exhaust_then_read(lock):
+        pool.get_connection()
+        return lock.get_owner_id()
+
+    monkeypatch.setattr(
+        GlobalLock,
+        "_current_holder",
+        lambda self: exhaust_then_read(self._lock),
+    )
+
+    with pytest.raises(LockAcquireTimeout):
+        create(digest)
+
+    assert not ImageStorage.select().where(ImageStorage.content_checksum == digest).exists()

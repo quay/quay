@@ -25,7 +25,12 @@ from data.model import (
     config,
     db_transaction,
 )
-from util.locking import GlobalLock, LockAcquireTimeout, LockNotAcquiredException
+from util.locking import (
+    GlobalLock,
+    LockAcquireTimeout,
+    LockNotAcquiredException,
+    LockPoolTimeout,
+)
 from util.metrics.prometheus import gc_storage_blobs_deleted, gc_table_rows_deleted
 
 logger = logging.getLogger(__name__)
@@ -396,6 +401,9 @@ def with_blob_lock_or_fallback(digest, func, *args, **kwargs):
                 e.holder,
             )
             fallback = _BLOB_LOCK_UNAVAILABLE
+    except LockPoolTimeout as e:
+        logger.warning("Could not check lock for blob %s, using existing blob only: %s", digest, e)
+        fallback = _BLOB_LOCK_TIMED_OUT
     except LockNotAcquiredException as e:
         logger.warning("Could not acquire lock for blob %s: %s", digest, e)
         fallback = _BLOB_LOCK_UNAVAILABLE
@@ -418,8 +426,7 @@ def _get_or_create_blob_with_lock(digest, lock_acquired=True, may_create=True, *
     except ImageStorage.DoesNotExist:
         if not may_create:
             raise LockAcquireTimeout(
-                "BLOB_DELETE_%s is held elsewhere; not creating blob %s without it"
-                % (digest, digest)
+                f"BLOB_DELETE_{digest} is held elsewhere or unknown; not creating blob {digest} without it."
             )
         if not lock_acquired:
             logger.warning("Blob %s: proceeding without lock", digest)
@@ -476,6 +483,14 @@ def get_or_create_blob_with_lock(digest, skip_lock=False, **blob_attrs):
                 digest, lock_acquired=False, may_create=False, **blob_attrs
             )
         return _get_or_create_blob_with_lock(digest, lock_acquired=False, **blob_attrs)
+    except LockPoolTimeout:
+        # We cannot create a blob here because we legitimately do not know who holds the lock,
+        # Redis is available but is either too slow or locked down and cannot
+        # respond to our hails. In such a case, instead of committing the blob at the same time
+        # GC is potentially removing it, do not commit and raise an exception.
+        return _get_or_create_blob_with_lock(
+            digest, lock_acquired=False, may_create=False, **blob_attrs
+        )
     except LockNotAcquiredException:
         # If we cannot acquire a lock, check if we have the ImageStorage entries for the provided
         # digest. If that reading fails, then create new entries in the table anyway but report

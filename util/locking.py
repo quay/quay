@@ -7,7 +7,7 @@ import uuid
 
 import redis_lock
 from opentelemetry import trace
-from redis import Redis, RedisError
+from redis import BlockingConnectionPool, Redis, RedisError
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +17,15 @@ _BOUNDED_ACQUIRE_POLL_INTERVAL = 0.05
 # A no-op tracer until util.metrics.otel installs a TracerProvider (FEATURE_OTEL_TRACING).
 # Web, registry and secscan do in post_fork; background workers do only under QUAY_HOTRELOAD.
 _tracer = trace.get_tracer(__name__)
+
+# Size of each process's lock connection pool. For quay.io and stage.quay.io the connection
+# pool is set to 1, for on-premise installations it's set to 10 connections per pool.
+_LOCK_POOL_SIZE = 10
+_PRODUCTION_LOCK_POOL_SIZE = 1
+_PRODUCTION_HOSTNAMES = ("quay.io", "stage.quay.io")
+
+# How long to wait for a free connection in the pool before treating Redis as unavailable.
+_LOCK_POOL_TIMEOUT = 5
 
 
 class _SkipFailedAcquireWarning(logging.Filter):
@@ -38,6 +47,22 @@ class LockNotAcquiredException(Exception):
     """
 
 
+class LockPoolTimeout(LockNotAcquiredException):
+    """
+    Exception raised if no connection in the lock pool became free in tome, so who holds
+    the lock is unknown. Unlike an unreachable Redis, this does not make it safe to
+    proceed without it.
+    """
+
+
+def _is_pool_timeout(error):
+    """
+    BlockingConnectionPool raises a plain ConnectionError; only the message tells it
+    apart.
+    """
+    return str(error) == "No connection available."
+
+
 class LockAcquireTimeout(LockNotAcquiredException):
     """
     Exception raised if a GlobalLock with a blocking_timeout was still held by another holder
@@ -55,13 +80,24 @@ def _redis_lock_factory(config):
         {
             "socket_connect_timeout": 5,
             "socket_timeout": 5,
-            "single_connection_client": True,
         }
     )
 
-    _conn = Redis(**_redis_info)
+    # Redis translates connection options into connection strings
+    settings = Redis(**_redis_info).connection_pool
 
-    return functools.partial(redis_lock.Lock, _conn)
+    # configure() runs before gunicorn forks its workers (due to preload_app = True). A pool
+    # connects on first use and resets itself in a new process, so each worker gets its own socket
+    # rather than sharing sockets and reading each other's replies.
+    production = config.get("SERVER_HOSTNAME") in _PRODUCTION_HOSTNAMES
+    pool = BlockingConnectionPool(
+        connection_class=settings.connection_class,
+        max_connections=_PRODUCTION_LOCK_POOL_SIZE if production else _LOCK_POOL_SIZE,
+        timeout=_LOCK_POOL_TIMEOUT,
+        **settings.connection_kwargs,
+    )
+
+    return functools.partial(redis_lock.Lock, Redis(connection_pool=pool))
 
 
 class GlobalLock(object):
@@ -96,6 +132,7 @@ class GlobalLock(object):
         self._blocking_timeout = blocking_timeout
         self._lock = None
         self._timed_out = False
+        self._pool_timed_out = False
 
         # Identifies the current process to other waiters if this instance acquires the lock;
         # the uuid suffix keeps ids unique across concurrent GlobalLock instances in this same
@@ -117,6 +154,8 @@ class GlobalLock(object):
         if not self.acquire():
             if self._timed_out:
                 raise LockAcquireTimeout(holder=self._timed_out_holder)
+            if self._pool_timed_out:
+                raise LockPoolTimeout(f"No free Redis connection for lock {self._lock_name}")
             raise LockNotAcquiredException()
 
     def __exit__(self, type, value, traceback):
@@ -156,8 +195,10 @@ class GlobalLock(object):
             else:
                 acquired = self._acquire_before_deadline()
             if not acquired:
-                self._timed_out = True
+                # Read the holder first: if that hits a pool timeout, this is not
+                # a lock timeout.
                 self._timed_out_holder = self._current_holder()
+                self._timed_out = True
                 logger.warning(
                     "Timed out acquiring lock %s (currently held by %s)",
                     self._lock_name,
@@ -168,6 +209,7 @@ class GlobalLock(object):
             logger.debug("Acquired lock %s", self._lock_name)
             return True
         except RedisError as re:
+            self._pool_timed_out = _is_pool_timeout(re)
             logger.warning("Could not connect to Redis for lock %s: %s", self._lock_name, re)
             return False
         except:
@@ -176,8 +218,8 @@ class GlobalLock(object):
 
     def _acquire_before_deadline(self):
         # Poll with non-blocking SETs instead of redis_lock's blocking wait. That wait is a BLPOP
-        # on the lock client's single shared connection, so every other greenlet's commands on it
-        # (including the holder's release and extend) queue behind the waiter, and its timeout
+        # that keeps a pooled connection for its whole duration, so other greenlets' commands
+        # (including the holder's release and extend) can queue behind waiters, and its timeout
         # restarts whenever a release wakes the waiter but another contender wins the lock.
         deadline = time.monotonic() + self._blocking_timeout
         while not self._lock.acquire(blocking=False):
@@ -190,7 +232,9 @@ class GlobalLock(object):
     def _current_holder(self):
         try:
             return self._lock.get_owner_id()
-        except RedisError:
+        except RedisError as re:
+            if _is_pool_timeout(re):
+                raise
             return None
 
     def release(self):
