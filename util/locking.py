@@ -47,6 +47,22 @@ class LockNotAcquiredException(Exception):
     """
 
 
+class LockPoolTimeout(LockNotAcquiredException):
+    """
+    Exception raised if no connection in the lock pool became free in tome, so who holds
+    the lock is unknown. Unlike an unreachable Redis, this does not make it safe to
+    proceed without it.
+    """
+
+
+def _is_pool_timeout(error):
+    """
+    BlockingConnectionPool raises a plain ConnectionError; only the message tells it
+    apart.
+    """
+    return str(error) == "No connection available."
+
+
 class LockAcquireTimeout(LockNotAcquiredException):
     """
     Exception raised if a GlobalLock with a blocking_timeout was still held by another holder
@@ -67,7 +83,6 @@ def _redis_lock_factory(config):
         }
     )
 
-    _conn = Redis(**_redis_info)
     # Redis translates connection options into connection strings
     settings = Redis(**_redis_info).connection_pool
 
@@ -117,6 +132,7 @@ class GlobalLock(object):
         self._blocking_timeout = blocking_timeout
         self._lock = None
         self._timed_out = False
+        self._pool_timed_out = False
 
         # Identifies the current process to other waiters if this instance acquires the lock;
         # the uuid suffix keeps ids unique across concurrent GlobalLock instances in this same
@@ -138,6 +154,8 @@ class GlobalLock(object):
         if not self.acquire():
             if self._timed_out:
                 raise LockAcquireTimeout(holder=self._timed_out_holder)
+            if self._pool_timed_out:
+                raise LockPoolTimeout(f"No free Redis connection for lock {self._lock_name}")
             raise LockNotAcquiredException()
 
     def __exit__(self, type, value, traceback):
@@ -177,8 +195,10 @@ class GlobalLock(object):
             else:
                 acquired = self._acquire_before_deadline()
             if not acquired:
-                self._timed_out = True
+                # Read the holder first: if that hits a pool timeout, this is not
+                # a lock timeout.
                 self._timed_out_holder = self._current_holder()
+                self._timed_out = True
                 logger.warning(
                     "Timed out acquiring lock %s (currently held by %s)",
                     self._lock_name,
@@ -189,6 +209,7 @@ class GlobalLock(object):
             logger.debug("Acquired lock %s", self._lock_name)
             return True
         except RedisError as re:
+            self._pool_timed_out = _is_pool_timeout(re)
             logger.warning("Could not connect to Redis for lock %s: %s", self._lock_name, re)
             return False
         except:
@@ -211,7 +232,9 @@ class GlobalLock(object):
     def _current_holder(self):
         try:
             return self._lock.get_owner_id()
-        except RedisError:
+        except RedisError as re:
+            if _is_pool_timeout(re):
+                raise
             return None
 
     def release(self):
