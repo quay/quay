@@ -81,6 +81,7 @@ def test_registrysizeworker_ldap_superusers(initialized_db):
             "workers.quotaregistrysizeworker.QuotaRegistrySizeWorker", MagicMock()
         ) as mock_calculate_registry_size,
         patch("workers.quotaregistrysizeworker.time.sleep", side_effect=_EscapeLoop),
+        patch("logging.config.fileConfig", MagicMock()),
     ):
         main()
 
