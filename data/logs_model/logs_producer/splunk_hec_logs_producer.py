@@ -1,9 +1,12 @@
 import json
 import logging
+import time
 from calendar import timegm
 from datetime import datetime
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from data.logs_model.logs_producer import LogSendException
 from data.logs_model.logs_producer.interface import LogProducerInterface
@@ -39,12 +42,18 @@ class SplunkHECLogsProducer(LogProducerInterface):
         index=None,
         splunk_host=None,
         splunk_sourcetype=None,
-        timeout=10,
+        timeout=5,
+        max_retries=1,
+        pool_maxsize=10,
+        session_max_age=300,
         **kwargs,  # Ignore extra config params (search_host, search_timeout, etc.)
     ):
         splunk_port = port if port else (443 if verify_ssl else 80)
         self.hec_url = f"{url_scheme}://{host}:{splunk_port}/services/collector/event"
-        self.headers = {"Authorization": f"Splunk {hec_token}", "Content-Type": "application/json"}
+        self.headers = {
+            "Authorization": f"Splunk {hec_token}",
+            "Content-Type": "application/json",
+        }
         self.verify_ssl = verify_ssl
         if not verify_ssl:
             self.ssl_verify_context = False
@@ -55,6 +64,49 @@ class SplunkHECLogsProducer(LogProducerInterface):
         self.splunk_host = splunk_host
         self.splunk_sourcetype = splunk_sourcetype
         self.timeout = timeout
+        self.pool_maxsize = pool_maxsize
+
+        self.retry = Retry(
+            total=max_retries,
+            # do not retry on read errors as Splunk might have already
+            # accepted the event
+            read=0,
+            # guard against SSLError popping up when the event has already been
+            # sent (edge case)
+            other=0,
+            backoff_factor=0.2,
+            status_forcelist=(429, 503),
+            allowed_methods=frozenset(["POST"]),
+            # don't let the server stall a request thread
+            respect_retry_after_header=False,
+            raise_on_status=False,
+        )
+
+        # recycle complete session every 5 minutes so
+        # connections get refreshed
+        self.session_max_age = session_max_age
+        self._new_session()
+
+    def _new_session(self):
+        session = requests.Session()
+        adapter = HTTPAdapter(
+            pool_connections=1,
+            pool_maxsize=self.pool_maxsize,
+            max_retries=self.retry,
+        )
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+
+        self.session = session
+        self._session_created_at = time.monotonic()
+
+    def _get_session(self):
+        if time.monotonic() - self._session_created_at >= self.session_max_age:
+            old_session = self.session
+            self._new_session()
+            # operations already in flight complete before session closes
+            old_session.close()
+        return self.session
 
     def send(self, log):
         try:
@@ -74,7 +126,7 @@ class SplunkHECLogsProducer(LogProducerInterface):
                 log_event, sort_keys=True, default=_splunk_json_serialize, ensure_ascii=False
             ).encode("utf-8")
 
-            response = requests.post(
+            response = self._get_session().post(
                 self.hec_url,
                 headers=self.headers,
                 data=log_data,
