@@ -71,6 +71,9 @@ class SplunkHECLogsProducer(LogProducerInterface):
             # do not retry on read errors as Splunk might have already
             # accepted the event
             read=0,
+            # guard against SSLError popping up when the event has already been
+            # sent (edge case)
+            other=0,
             backoff_factor=0.2,
             status_forcelist=(429, 503),
             allowed_methods=frozenset(["POST"]),
