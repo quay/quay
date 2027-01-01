@@ -1505,7 +1505,7 @@ CONFIG_SCHEMA = {
                             "type": "number",
                             "description": "Timeout in seconds for HTTP requests to Splunk HEC endpoint. Prevents requests from hanging indefinitely when Splunk is unresponsive.",
                             "x-example": 10,
-                            "default": 10,
+                            "default": 5,
                             "minimum": 1,
                             "maximum": 15,
                         },
@@ -1516,6 +1516,13 @@ CONFIG_SCHEMA = {
                             "default": 60,
                             "minimum": 5,
                             "maximum": 300,
+                        },
+                        "pool_maxsize": {
+                            "type": "integer",
+                            "description": "Maximum number of idle connections to Splunk HEC kept for reuse by each of the workers that produce logs",
+                            "x-example": 10,
+                            "default": 10,
+                            "minimum": 1,
                         },
                         "max_results": {
                             "type": "number",

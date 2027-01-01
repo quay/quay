@@ -2,7 +2,7 @@ import json
 import os
 import ssl
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import exp
 from ssl import SSLError
 from tempfile import NamedTemporaryFile
@@ -10,11 +10,15 @@ from unittest.mock import MagicMock, call
 
 import pytest
 from dateutil.parser import parse
+from freezegun import freeze_time
 from mock import Mock, patch
 from splunklib.binding import AuthenticationError  # type: ignore[import]
 
 from data.logs_model import configure
 from data.logs_model.logs_producer import LogSendException
+from data.logs_model.logs_producer.splunk_hec_logs_producer import (
+    SplunkHECLogsProducer,
+)
 from data.logs_model.logs_producer.splunk_hec_logs_producer import (
     _splunk_json_serialize as hec_splunk_json_serialize,
 )
@@ -462,7 +466,7 @@ def test_splunk_hec_logs_producer(
     mock_response = Mock()
     mock_response.raise_for_status.return_value = None
 
-    with patch("requests.post", return_value=mock_response) as mock_post:
+    with patch("requests.Session.post", return_value=mock_response) as mock_post:
         with patch("ssl.SSLContext.load_verify_locations"):
 
             configure(splunk_hec_logs_model_config)
@@ -551,7 +555,7 @@ def test_splunk_hec_logs_producer(
                         verify=splunk_hec_logs_model_config["LOGS_MODEL_CONFIG"][
                             "splunk_hec_config"
                         ]["ssl_ca_path"],
-                        timeout=10,
+                        timeout=5,
                     )
                 ]
                 mock_post.assert_has_calls(expected_post_args)
@@ -784,3 +788,38 @@ class TestSplunkJsonSerialize:
     def test_sdk_serializer_non_datetime_returns_str(self):
         result = sdk_splunk_json_serialize(42)
         assert result == "42"
+
+
+def test_session_refresh_after_enough_time_has_passed():
+    """
+    Verifies that two calls to send over 5 minutes apart give two different session
+    objects.
+    """
+    with (
+        patch("requests.Session.post"),
+        patch(
+            "data.logs_model.logs_producer.splunk_hec_logs_producer.time.monotonic",
+            return_value=1000.0,
+        ) as mock_monotonic,
+    ):
+        # initialize Splunk logger
+        splunk_logger = SplunkHECLogsProducer(
+            host=FAKE_SPLUNK_HOST,
+            port=FAKE_SPLUNK_PORT,
+            hec_token=FAKE_SPLUNK_HEC_TOKEN,
+            url_scheme="http",
+            verify_ssl=False,
+            index=FAKE_INDEX_PREFIX,
+        )
+
+        old_session = splunk_logger.session
+
+        mock_monotonic.return_value = 1299.0
+        splunk_logger.send("fakelog")
+        assert splunk_logger.session is old_session
+
+        mock_monotonic.return_value = 1300.0
+        splunk_logger.send("fakelog")
+        new_session = splunk_logger.session
+
+    assert old_session != new_session
